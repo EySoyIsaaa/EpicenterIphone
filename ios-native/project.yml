@@ -1,0 +1,101 @@
+name: EpicenterDSP-Fusion-DEV
+options:
+  deploymentTarget:
+    iOS: "15.6"
+  createIntermediateGroups: true
+  bundleIdPrefix: com.epicenterdsp
+
+settings:
+  base:
+    MARKETING_VERSION: "12.0.0"
+    CURRENT_PROJECT_VERSION: "22"
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_LANGUAGE: es
+    # DEVELOPMENT_TEAM: XXXXXXXXXX   # opcional: pon tu Team ID o selecciona el equipo en Xcode
+
+targets:
+  EpicenterDSP:
+    type: application
+    productName: EpicenterDSP Fusion
+    platform: iOS
+    preBuildScripts:
+      - name: Development build only
+        script: |
+          [ "$CONFIGURATION" = Debug ] || { echo "Fusion DEV requires Debug"; exit 1; }
+    sources:
+      - path: ../fusion/pcm
+      - path: ../fusion/lyrics
+        excludes: ["**/*.md"]
+      - path: Sources
+      - path: Support/Assets.xcassets
+      # Servicios nativos existentes (reutilizados, SIN el envoltorio de Capacitor).
+      # Se referencian en su ubicación actual: una sola copia, sin duplicar.
+      - path: ../plugins/epicenter-native-ios/ios/DSP
+        name: Services/DSP
+      - path: ../plugins/epicenter-native-ios/ios/NativeAudio
+        name: Services/NativeAudio
+      - path: ../plugins/epicenter-native-ios/ios/CarPlay
+        name: Services/CarPlay
+    dependencies:
+      - sdk: MusicKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: MediaToolbox.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Accelerate.framework
+      - sdk: CarPlay.framework
+      - sdk: UniformTypeIdentifiers.framework
+      - sdk: StoreKit.framework
+      - sdk: libsqlite3.tbd
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev
+        PRODUCT_NAME: EpicenterDSP Fusion
+        PRODUCT_MODULE_NAME: EpicenterDSP
+        CODE_SIGN_IDENTITY: Apple Development
+        INFOPLIST_FILE: Support/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        CLANG_ENABLE_OBJC_ARC: YES
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        CLANG_CXX_LIBRARY: "libc++"
+        SWIFT_OBJC_BRIDGING_HEADER: Support/Epicenter-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../plugins/epicenter-native-ios/ios/DSP
+      configs:
+        Debug:
+          GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) DEBUG=1"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+
+  EpicenterDSPTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: IntegrationTests
+    dependencies:
+      - target: EpicenterDSP
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+  EpicenterDSPUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: EpicenterDSP
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  EpicenterDSP-Fusion-DEV:
+    build:
+      targets:
+        EpicenterDSP: all
+    test:
+      targets:
+        - EpicenterDSPTests
+        - EpicenterDSPUITests

@@ -1,0 +1,92 @@
+include:
+  - path: project.yml
+
+name: EpicenterDSP-Fusion-Global
+
+targets:
+  EpicenterDSPGlobal:
+    type: application
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: Global/Host
+        excludes: ["*.plist", "*.entitlements"]
+      - path: Global/Shared
+      - path: Support/Assets.xcassets
+      - path: Sources/App/Theme.swift
+      - path: Sources/Services/LocalizationStore.swift
+      - path: Sources/Components/BrandBackground.swift
+      - path: Sources/Components/KnobControl.swift
+      - path: Sources/Components/EQCurve.swift
+      - path: ../plugins/epicenter-native-ios/ios/NativeAudio/EpicenterEqualizer.swift
+      - path: ../plugins/epicenter-native-ios/ios/NativeAudio/EpicenterGlobalRoute.swift
+      - path: ../plugins/epicenter-native-ios/ios/DSP/EpicenterDSPCore.cpp
+      - path: ../fusion/pcm
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - target: EpicenterDSPGlobalExtension
+        embed: true
+        codeSign: true
+    preBuildScripts:
+      - name: Development build only
+        script: |
+          [ "$CONFIGURATION" = Debug ] || { echo "Global DEV requires Debug"; exit 1; }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev.globalhost
+        PRODUCT_NAME: EpicenterDSP Global
+        INFOPLIST_FILE: Global/Host/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Global/Host/Host.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        SWIFT_OBJC_BRIDGING_HEADER: Global/Host/Bridging.h
+        CLANG_ENABLE_OBJC_ARC: YES
+        CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/../plugins/epicenter-native-ios/ios/DSP
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTED_PLATFORMS: iphoneos
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG FUSION_GLOBAL"
+
+  EpicenterDSPGlobalExtension:
+    type: extensionkit-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: Global/Extension
+        excludes: ["*.plist", "*.entitlements"]
+      - path: Global/Shared
+    dependencies:
+      - sdk: MediaDevice.framework
+      - sdk: CoreAudio.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: Network.framework
+      - sdk: ExtensionFoundation.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev.globalhost.route
+        PRODUCT_NAME: EpicenterDSPGlobalExtension
+        INFOPLIST_FILE: Global/Extension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Global/Extension/Extension.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Global/Extension/Bridging.h
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTED_PLATFORMS: iphoneos
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        CLANG_ENABLE_OBJC_ARC: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+schemes:
+  EpicenterDSP-Global:
+    build:
+      targets:
+        EpicenterDSPGlobal: all
+    run:
+      config: Debug

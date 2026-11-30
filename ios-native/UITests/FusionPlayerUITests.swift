@@ -16,12 +16,14 @@ final class FusionPlayerUITests: XCTestCase {
         let initial = try observed()
         toggle.tap()
         XCTAssertTrue(app.staticTexts["Segunda línea"].waitForExistence(timeout: 8))
-        toggle.tap()
+        app.buttons["lyrics.close"].tap()
         let final = try observed()
         XCTAssertEqual(Array(initial.0.prefix(3)), Array(final.0.prefix(3)))
         XCTAssertEqual(final.0[1], "true")
         XCTAssertEqual(final.0[2], "true")
         XCTAssertGreaterThan(final.1, initial.1)
-        XCTAssertEqual(app.tabBars.buttons.count, 5)
+        for tab in ["inicio", "musica", "epicenter", "eq", "efectos", "live"] {
+            XCTAssertTrue(app.buttons["tab." + tab].exists)
+        }
     }
 }

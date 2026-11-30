@@ -1,3 +1,5 @@
-# Aplicación nativa de Fusion DEV
+# EpicenterDSP 20.0 para iOS
 
-El esquema `EpicenterDSP-Fusion-DEV` se genera desde `project.yml`. El proyecto usa SwiftUI, MusicKit y AVFoundation. XcodeGen incorpora el código DSP y de letras del mismo árbol de fuentes. [Configuración e instalación](../docs/DEVELOPMENT_SETUP.md) · [Pruebas](../docs/TESTING.md)
+El proyecto de Xcode se genera desde la raíz del repositorio. Para Tiempo real, ejecuta `bash ABRIR_APP_NATIVA.command --global` y abre el esquema **EpicenterDSP-20** con el SDK de iPhoneOS 27. La variante local se genera con `bash ABRIR_APP_NATIVA.command` y permite ejecutar pruebas en simulador.
+
+[Instalación, firma y pruebas](../docs/EPICENTERDSP_20.md)

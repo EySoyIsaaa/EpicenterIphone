@@ -13,6 +13,7 @@ final class AudioService: ObservableObject {
     enum RepeatMode: String { case off, all, one }
 
     // Playback
+    @Published private(set) var dsp = DSPConfiguration()
     @Published var customPath = false
     @Published var isPlaying = false
     @Published var title = "—"
@@ -94,7 +95,7 @@ final class AudioService: ObservableObject {
         like.localizedTitle = "Me gusta"
         like.localizedShortTitle = "Me gusta"
         likeCommandTarget = like.addTarget { [weak self] _ in
-            guard let self = self, FusionPlayback.shared.source == .local, let id = self.currentTrackId else { return .noSuchContent }
+            guard let self = self, let id = self.currentTrackId else { return .noSuchContent }
             LibraryStore.shared.toggleFavorite(id)
             self.updateLikeCommandState()
             return .success
@@ -127,20 +128,17 @@ final class AudioService: ObservableObject {
 
     func play(_ tracks: [NativeTrack], startAt index: Int) {
         guard tracks.indices.contains(index) else { return }
-        FusionPlayback.shared.returnToLocal()
         _ = playback.setQueueAndPlay(trackIds: tracks.map { $0.id }, startIndex: index)
     }
     func shuffleLibrary() {
         let tracks = repository.loadTracks(limit: 5000).shuffled()
         guard !tracks.isEmpty else { return }
-        FusionPlayback.shared.returnToLocal()
         _ = playback.setQueueAndPlay(trackIds: tracks.map { $0.id }, startIndex: 0)
     }
     /// Reproduce una colección concreta en orden aleatorio (artista, álbum, favoritos, playlist…).
     func playShuffled(_ tracks: [NativeTrack]) {
         let shuffled = tracks.shuffled()
         guard !shuffled.isEmpty else { return }
-        FusionPlayback.shared.returnToLocal()
         _ = playback.setQueueAndPlay(trackIds: shuffled.map { $0.id }, startIndex: 0)
     }
     func track(id: String) -> NativeTrack? { repository.findTrack(id: id) }
@@ -176,7 +174,7 @@ final class AudioService: ObservableObject {
     }
 
     /// Salta a una canción que ya está en la cola sin reconstruirla.
-    func playQueueTrack(id: String) { FusionPlayback.shared.returnToLocal(); _ = playback.play(trackId: id) }
+    func playQueueTrack(id: String) { _ = playback.play(trackId: id) }
 
     func moveQueue(from source: IndexSet, to destination: Int) {
         var ids = upcomingTrackIds
@@ -220,17 +218,47 @@ final class AudioService: ObservableObject {
 
     // MARK: Epicenter / DSP
 
-    func setEpicenterEnabled(_ on: Bool) { epicenterEnabled = on; _ = playback.setEpicenterEnabled(on) }
+    func setEpicenterEnabled(_ on: Bool) {
+        epicenterEnabled = on
+        updateDSP { $0.enabled = on }
+        _ = playback.setEpicenterEnabled(on)
+    }
     func setHeadphonesMode(_ on: Bool) {
         headphonesMode = on
+        updateDSP { $0.headphones = on }
         UserDefaults.standard.set(on ? "headphones" : "car", forKey: "epicenterMode")
         _ = playback.setEpicenterMode(headphones: on)
     }
-    func setIntensity(_ v: Double) { useManualEpicenter(); intensity = v; _ = playback.setEpicenterParams(intensity: v, sweepFreq: nil, width: nil, balance: nil, volume: nil) }
-    func setSweep(_ v: Double) { useManualEpicenter(); sweepFreq = v; _ = playback.setEpicenterParams(intensity: nil, sweepFreq: v, width: nil, balance: nil, volume: nil) }
-    func setWidth(_ v: Double) { useManualEpicenter(); width = v; _ = playback.setEpicenterParams(intensity: nil, sweepFreq: nil, width: v, balance: nil, volume: nil) }
-    func setBalance(_ v: Double) { useManualEpicenter(); balance = v; _ = playback.setEpicenterParams(intensity: nil, sweepFreq: nil, width: nil, balance: v, volume: nil) }
-    func setVolume(_ v: Double) { useManualEpicenter(); volume = v; _ = playback.setEpicenterParams(intensity: nil, sweepFreq: nil, width: nil, balance: nil, volume: v) }
+    func setIntensity(_ v: Double) {
+        useManualEpicenter()
+        intensity = v
+        updateDSP { $0.intensity = v }
+        _ = playback.setEpicenterParams(intensity: v, sweepFreq: nil, width: nil, balance: nil, volume: nil)
+    }
+    func setSweep(_ v: Double) {
+        useManualEpicenter()
+        sweepFreq = v
+        updateDSP { $0.sweep = v }
+        _ = playback.setEpicenterParams(intensity: nil, sweepFreq: v, width: nil, balance: nil, volume: nil)
+    }
+    func setWidth(_ v: Double) {
+        useManualEpicenter()
+        width = v
+        updateDSP { $0.width = v }
+        _ = playback.setEpicenterParams(intensity: nil, sweepFreq: nil, width: v, balance: nil, volume: nil)
+    }
+    func setBalance(_ v: Double) {
+        useManualEpicenter()
+        balance = v
+        updateDSP { $0.balance = v }
+        _ = playback.setEpicenterParams(intensity: nil, sweepFreq: nil, width: nil, balance: v, volume: nil)
+    }
+    func setVolume(_ v: Double) {
+        useManualEpicenter()
+        volume = v
+        updateDSP { $0.volume = v }
+        _ = playback.setEpicenterParams(intensity: nil, sweepFreq: nil, width: nil, balance: nil, volume: v)
+    }
 
     private func useManualEpicenter() {
         if autoEpicenterEnabled { setAutoEpicenterEnabled(false) }
@@ -238,18 +266,54 @@ final class AudioService: ObservableObject {
 
     // MARK: EQ
 
-    func setEqEnabled(_ on: Bool) { eqEnabled = on; _ = playback.setEqEnabled(on) }
+    func setEqEnabled(_ on: Bool) {
+        eqEnabled = on
+        updateDSP { $0.eqEnabled = on }
+        _ = playback.setEqEnabled(on)
+    }
     func setEqBand(_ index: Int, _ gain: Double) {
         guard eqBands.indices.contains(index) else { return }
         if autoEqEnabled { setAutoEqEnabled(false) }
         eqBands[index] = gain
+        updateDSP { $0.bands[index] = gain }
         _ = playback.setEqBand(index: index, gain: gain)
     }
     func resetEq() {
         if autoEqEnabled { setAutoEqEnabled(false) }
         eqBands = Array(repeating: 0, count: 31)
         _ = playback.resetEq()
+        _ = playback.setPreamp(0)
+        updateDSP { $0.bands = eqBands; $0.preamp = 0 }
     }
+    func setPreamp(_ db: Double) {
+        updateDSP { $0.preamp = db }
+        _ = playback.setPreamp(dsp.preamp)
+    }
+
+    func selectPreset(_ preset: EQPreset) {
+        if autoEqEnabled { setAutoEqEnabled(false) }
+        guard preset.gains.count == 31 else { return }
+        let gains = preset.gains.map { min(8, max(-8, $0)) }
+        eqBands = gains
+        eqEnabled = true
+        updateDSP {
+            $0.bands = gains
+            $0.preamp = preset.effectivePreamp
+            $0.eqEnabled = true
+        }
+        _ = playback.setEqPreset(name: preset.name, gains: gains)
+        _ = playback.setPreamp(dsp.preamp)
+        _ = playback.setEqEnabled(true)
+    }
+
+    private func updateDSP(_ edit: (inout DSPConfiguration) -> Void) {
+        var next = dsp
+        edit(&next)
+        guard next != dsp else { return }
+        dsp = next
+        if let data = try? JSONEncoder().encode(next) { UserDefaults.standard.set(data, forKey: DSPConfiguration.storageKey) }
+    }
+
     /// Auto-EQ (pantalla Ecualizador): analiza cada canción y ajusta la curva. Independiente
     /// del ajuste automático de Epicenter. Nunca enciende el ecualizador por su cuenta.
     func setAutoEqEnabled(_ on: Bool) {
@@ -278,10 +342,26 @@ final class AudioService: ObservableObject {
 
     // MARK: Effects
 
-    func setReverbEnabled(_ on: Bool) { reverbEnabled = on; _ = playback.setReverbEnabled(on) }
-    func setReverbAmount(_ v: Double) { reverbAmount = v; _ = playback.setReverbAmount(v) }
-    func setConcertHallEnabled(_ on: Bool) { concertHallEnabled = on; _ = playback.setConcertHallEnabled(on) }
-    func setConcertHallAmount(_ v: Double) { concertHallAmount = v; _ = playback.setConcertHallAmount(v) }
+    func setReverbEnabled(_ on: Bool) {
+        reverbEnabled = on
+        updateDSP { $0.reverb = on }
+        _ = playback.setReverbEnabled(on)
+    }
+    func setReverbAmount(_ v: Double) {
+        reverbAmount = v
+        updateDSP { $0.reverbAmount = v }
+        _ = playback.setReverbAmount(v)
+    }
+    func setConcertHallEnabled(_ on: Bool) {
+        concertHallEnabled = on
+        updateDSP { $0.hall = on }
+        _ = playback.setConcertHallEnabled(on)
+    }
+    func setConcertHallAmount(_ v: Double) {
+        concertHallAmount = v
+        updateDSP { $0.hallAmount = v }
+        _ = playback.setConcertHallAmount(v)
+    }
 
     // MARK: Reproducción (crossfade)
 
@@ -316,8 +396,52 @@ final class AudioService: ObservableObject {
             reverbEnabled = f["reverbEnabled"] as? Bool ?? false; reverbAmount = num(f["reverbAmount"], 0)
             concertHallEnabled = f["concertHallEnabled"] as? Bool ?? false; concertHallAmount = num(f["concertHallAmount"], 0)
         }
-        headphonesMode = (UserDefaults.standard.string(forKey: "epicenterMode") ?? "car") == "headphones"
+        let defaults = UserDefaults.standard
+        let stored = DSPConfiguration.load(defaults.data(forKey: DSPConfiguration.storageKey))
+            ?? DSPConfiguration.fromGlobalPrototype(defaults.data(forKey: "fusion.global.controls"))
+        if let stored {
+            updateDSP { $0 = stored }
+            epicenterEnabled = stored.enabled
+            headphonesMode = stored.headphones
+            intensity = stored.intensity
+            sweepFreq = stored.sweep
+            width = stored.width
+            balance = stored.balance
+            volume = stored.volume
+            eqEnabled = stored.eqEnabled
+            eqBands = stored.bands
+            reverbEnabled = stored.reverb
+            reverbAmount = stored.reverbAmount
+            concertHallEnabled = stored.hall
+            concertHallAmount = stored.hallAmount
+        } else {
+            headphonesMode = defaults.string(forKey: "epicenterMode") == "headphones"
+            updateDSP {
+                $0.enabled = epicenterEnabled
+                $0.headphones = headphonesMode
+                $0.intensity = intensity
+                $0.sweep = sweepFreq
+                $0.width = width
+                $0.balance = balance
+                $0.volume = volume
+                $0.eqEnabled = eqEnabled
+                $0.bands = eqBands
+                $0.reverb = reverbEnabled
+                $0.reverbAmount = reverbAmount
+                $0.hall = concertHallEnabled
+                $0.hallAmount = concertHallAmount
+            }
+        }
         _ = playback.setEpicenterMode(headphones: headphonesMode)
+        _ = playback.setEpicenterParams(intensity: intensity, sweepFreq: sweepFreq, width: width, balance: balance, volume: volume)
+        _ = playback.setEpicenterEnabled(epicenterEnabled)
+        _ = playback.setEqBands(eqBands)
+        _ = playback.setEqEnabled(eqEnabled)
+        _ = playback.setPreamp(dsp.preamp)
+        _ = playback.setReverbAmount(reverbAmount)
+        _ = playback.setReverbEnabled(reverbEnabled)
+        _ = playback.setConcertHallAmount(concertHallAmount)
+        _ = playback.setConcertHallEnabled(concertHallEnabled)
         autoEqEnabled = UserDefaults.standard.bool(forKey: "autoEqEnabled")
         autoEpicenterEnabled = UserDefaults.standard.bool(forKey: "autoEpicenterEnabled")
         updateEngineAuto()

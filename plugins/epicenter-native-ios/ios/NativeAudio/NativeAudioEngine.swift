@@ -76,9 +76,6 @@ final class NativeAudioEngine {
     }
 
     private static let eqGainRange: ClosedRange<Float> = -8...8
-    private static let maxReverbReturnGain: Float = 0.42
-    // More audible hall tail without attenuating or reverberating the dry path.
-    private static let maxConcertHallReturnGain: Float = 0.75
     // Full-buffer playback is required by the custom Epicenter source-node DSP, but
     // decoding a long Hi-Res track to deinterleaved Float32 can consume hundreds of MB.
     // Above this conservative budget we use AVAudioPlayerNode file-segment playback so
@@ -91,22 +88,7 @@ final class NativeAudioEngine {
 
     private let engine = AVAudioEngine()
     private let epicenterDSP = EpicenterDSPBridge()
-    private let eqNode = AVAudioUnitEQ(numberOfBands: EpicenterEqualizer.frequencies.count)
-    private let reverbNode = AVAudioUnitReverb()
-    private let concertHallNode = AVAudioUnitReverb()
-    private let reverbReturnMixer = AVAudioMixerNode()
-    private let concertHallReturnMixer = AVAudioMixerNode()
-    private let fxSumMixer = AVAudioMixerNode()
-    private let peakLimiterNode: AVAudioUnitEffect = {
-        let description = AudioComponentDescription(
-            componentType: kAudioUnitType_Effect,
-            componentSubType: kAudioUnitSubType_PeakLimiter,
-            componentManufacturer: kAudioUnitManufacturer_Apple,
-            componentFlags: 0,
-            componentFlagsMask: 0
-        )
-        return AVAudioUnitEffect(audioComponentDescription: description)
-    }()
+    private let effects = EpicenterEffectsGraph()
     private let fallbackPlayerNode = AVAudioPlayerNode()
     private var sourceNode: AVAudioSourceNode?
     private var audioFile: AVAudioFile?
@@ -119,6 +101,7 @@ final class NativeAudioEngine {
     private var isScheduled = false
     private var isPlaying = false
     private var scheduleToken = 0
+    private var preampDB: Float = 0
     private var eqEnabled = false
     private var eqGains = Array(repeating: Float(0), count: EpicenterEqualizer.frequencies.count)
     private var reverbEnabled = false
@@ -159,24 +142,8 @@ final class NativeAudioEngine {
     var canApplyCustomEpicenter: Bool { !isFallbackPlayback && loadedTrack != nil }
 
     init() {
-        engine.attach(eqNode)
-        engine.attach(reverbNode)
-        engine.attach(concertHallNode)
-        engine.attach(reverbReturnMixer)
-        engine.attach(concertHallReturnMixer)
-        engine.attach(fxSumMixer)
-        engine.attach(peakLimiterNode)
+        effects.attach(to: engine)
         engine.attach(fallbackPlayerNode)
-        configureEQNode()
-        reverbNode.loadFactoryPreset(.mediumRoom)
-        concertHallNode.loadFactoryPreset(.largeHall)
-        reverbNode.bypass = true
-        concertHallNode.bypass = true
-        reverbNode.wetDryMix = 100
-        concertHallNode.wetDryMix = 100
-        reverbReturnMixer.outputVolume = 0
-        concertHallReturnMixer.outputVolume = 0
-        peakLimiterNode.bypass = false
         configureSourceNode(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)
         updateHeadroom()
         engine.prepare()
@@ -501,9 +468,15 @@ final class NativeAudioEngine {
         epicenterDSP.stateDictionary()
     }
 
+    func setPreamp(_ db: Double) -> [String: Any] {
+        preampDB = DSPConfiguration.clampedPreamp(db)
+        effects.applyPreamp(preampDB, animated: engine.isRunning)
+        return eqState()
+    }
+
     func setEqEnabled(_ enabled: Bool) -> [String: Any] {
         eqEnabled = enabled
-        applyEQBands()
+        effects.applyEQ(enabled: eqEnabled, gains: eqGains)
         updateHeadroom()
         return eqState()
     }
@@ -513,7 +486,7 @@ final class NativeAudioEngine {
             return ["status": "error", "code": "invalid_eq_band", "message": "EQ band index is out of range"]
         }
         eqGains[index] = clampEqGain(Float(gain))
-        applyEQBands()
+        effects.applyEQ(enabled: eqEnabled, gains: eqGains)
         updateHeadroom()
         return eqState()
     }
@@ -524,7 +497,7 @@ final class NativeAudioEngine {
             next[index] = clampEqGain(Float(gain))
         }
         eqGains = next
-        applyEQBands()
+        effects.applyEQ(enabled: eqEnabled, gains: eqGains)
         updateHeadroom()
         return eqState(extra: ["preset": NSNull()])
     }
@@ -537,35 +510,35 @@ final class NativeAudioEngine {
 
     func resetEq() -> [String: Any] {
         eqGains = Array(repeating: 0, count: EpicenterEqualizer.frequencies.count)
-        applyEQBands()
+        effects.applyEQ(enabled: eqEnabled, gains: eqGains)
         updateHeadroom()
         return eqState()
     }
 
     func setReverbEnabled(_ enabled: Bool) -> [String: Any] {
         reverbEnabled = enabled
-        applyReverbState()
+        effects.applyReverb(enabled: reverbEnabled, amount: reverbAmount)
         updateHeadroom()
         return fxState()
     }
 
     func setReverbAmount(_ amount: Double) -> [String: Any] {
         reverbAmount = clampPercent(Float(amount))
-        applyReverbState()
+        effects.applyReverb(enabled: reverbEnabled, amount: reverbAmount)
         updateHeadroom()
         return fxState()
     }
 
     func setConcertHallEnabled(_ enabled: Bool) -> [String: Any] {
         concertHallEnabled = enabled
-        applyConcertHallState()
+        effects.applyHall(enabled: concertHallEnabled, amount: concertHallAmount)
         updateHeadroom()
         return fxState()
     }
 
     func setConcertHallAmount(_ amount: Double) -> [String: Any] {
         concertHallAmount = clampPercent(Float(amount))
-        applyConcertHallState()
+        effects.applyHall(enabled: concertHallEnabled, amount: concertHallAmount)
         updateHeadroom()
         return fxState()
     }
@@ -602,50 +575,6 @@ final class NativeAudioEngine {
         return (true, size)
     }
 
-    private func configureEQNode() {
-        for (index, band) in eqNode.bands.enumerated() {
-            band.filterType = .parametric
-            band.frequency = EpicenterEqualizer.frequencies[index]
-            band.bandwidth = 1.0 / 3.0
-            band.gain = 0
-            band.bypass = false
-        }
-        eqNode.globalGain = 0
-        eqNode.bypass = true
-    }
-
-    private func applyEQBands() {
-        eqNode.bypass = !eqEnabled
-        for (index, band) in eqNode.bands.enumerated() {
-            band.gain = eqEnabled ? eqGains[index] : 0
-        }
-        eqNode.globalGain = eqEnabled ? -EpicenterEqualizer.headroom(for: eqGains) : 0
-    }
-
-    private func applyReverbState() {
-        let active = reverbEnabled && reverbAmount > 0
-        reverbNode.wetDryMix = 100
-        if active {
-            reverbNode.bypass = false
-            reverbReturnMixer.outputVolume = NativeAudioEngine.maxReverbReturnGain * sqrtf(reverbAmount / 100)
-        } else {
-            reverbReturnMixer.outputVolume = 0
-            reverbNode.bypass = true
-        }
-    }
-
-    private func applyConcertHallState() {
-        let active = concertHallEnabled && concertHallAmount > 0
-        concertHallNode.wetDryMix = 100
-        if active {
-            concertHallNode.bypass = false
-            concertHallReturnMixer.outputVolume = NativeAudioEngine.maxConcertHallReturnGain * sqrtf(concertHallAmount / 100)
-        } else {
-            concertHallReturnMixer.outputVolume = 0
-            concertHallNode.bypass = true
-        }
-    }
-
     private func updateHeadroom() {
         // The EQ already applies its own headroom through eqNode.globalGain. Keep the
         // master at unity: enabling spatial FX must never turn the whole song down.
@@ -659,6 +588,7 @@ final class NativeAudioEngine {
             "enabled": eqEnabled,
             "bands": eqGains.map { Double($0) },
             "frequencies": EpicenterEqualizer.frequencies.map { Double($0) },
+            "preampDb": Double(preampDB),
             "headroomDb": Double(eqEnabled ? EpicenterEqualizer.headroom(for: eqGains) : 0),
         ]
         for (key, value) in extra { state[key] = value }
@@ -670,14 +600,14 @@ final class NativeAudioEngine {
             "status": "ok",
             "reverbEnabled": reverbEnabled,
             "reverbAmount": Double(reverbAmount),
-            "reverbWetDryMix": Double(reverbNode.wetDryMix),
-            "reverbReturnGain": Double(reverbReturnMixer.outputVolume),
+            "reverbWetDryMix": Double(effects.reverbNode.wetDryMix),
+            "reverbReturnGain": Double(effects.reverbReturnMixer.outputVolume),
             "concertHallEnabled": concertHallEnabled,
             "concertHallAmount": Double(concertHallAmount),
-            "concertHallWetDryMix": Double(concertHallNode.wetDryMix),
-            "concertHallReturnGain": Double(concertHallReturnMixer.outputVolume),
+            "concertHallWetDryMix": Double(effects.concertHallNode.wetDryMix),
+            "concertHallReturnGain": Double(effects.concertHallReturnMixer.outputVolume),
             "dryGain": 1.0,
-            "peakLimiterEnabled": !peakLimiterNode.bypass,
+            "peakLimiterEnabled": !effects.peakLimiterNode.bypass,
             "combinedMode": "parallel_dry_reverb_concert_hall_peak_limited",
             "outputVolume": Double(engine.mainMixerNode.outputVolume),
         ]
@@ -804,37 +734,7 @@ final class NativeAudioEngine {
         }
         engine.disconnectNodeOutput(fallbackPlayerNode)
 
-        let processingNodes: [AVAudioNode] = [
-            eqNode,
-            reverbNode,
-            concertHallNode,
-            reverbReturnMixer,
-            concertHallReturnMixer,
-            fxSumMixer,
-            peakLimiterNode,
-        ]
-        for node in processingNodes {
-            engine.disconnectNodeOutput(node)
-            engine.disconnectNodeInput(node)
-        }
-
-        engine.connect(inputNode, to: eqNode, format: format)
-        engine.connect(
-            eqNode,
-            to: [
-                AVAudioConnectionPoint(node: fxSumMixer, bus: 0),
-                AVAudioConnectionPoint(node: reverbNode, bus: 0),
-                AVAudioConnectionPoint(node: concertHallNode, bus: 0),
-            ],
-            fromBus: 0,
-            format: format
-        )
-        engine.connect(reverbNode, to: reverbReturnMixer, format: format)
-        engine.connect(concertHallNode, to: concertHallReturnMixer, format: format)
-        engine.connect(reverbReturnMixer, to: fxSumMixer, fromBus: 0, toBus: 1, format: format)
-        engine.connect(concertHallReturnMixer, to: fxSumMixer, fromBus: 0, toBus: 2, format: format)
-        engine.connect(fxSumMixer, to: peakLimiterNode, format: format)
-        engine.connect(peakLimiterNode, to: engine.mainMixerNode, format: format)
+        effects.connect(inputNode, to: engine, format: format)
         engine.prepare()
     }
 

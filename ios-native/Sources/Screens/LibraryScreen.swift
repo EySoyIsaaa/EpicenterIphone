@@ -6,13 +6,6 @@ struct LibraryScreen: View {
     @ObservedObject private var audio = AudioService.shared
     @ObservedObject private var store = LibraryStore.shared
     @ObservedObject private var loc = LocalizationStore.shared
-    private enum BrowseMode: String, CaseIterable {
-        case local = "Música local"
-        case apple = "Apple Music"
-        case global = "Global"
-    }
-
-    @State private var browse = BrowseMode.local
     @State private var tracks: [NativeTrack] = []
     @State private var showSearch = false
     @State private var showSettings = false
@@ -43,11 +36,9 @@ struct LibraryScreen: View {
         NavigationView {
             ZStack {
                 BrandBackground()
-                if browse == .apple {
-                    AppleMusicBrowser()
-                } else if browse == .local && tracks.isEmpty {
+                if tracks.isEmpty {
                     emptyState
-                } else if browse == .local {
+                } else {
                     ScrollView {
                         VStack(spacing: 12) {
                             Button { audio.shuffleLibrary() } label: {
@@ -92,20 +83,6 @@ struct LibraryScreen: View {
                     }
                 }
             }
-            .overlay {
-                if browse == .global {
-                    VStack(spacing: 16) {
-                        Label("EpicenterDSP Global", systemImage: "speaker.wave.2")
-                            .font(.title2.bold())
-                        Text("Abre Global para procesar el audio que iOS envíe a esa salida.")
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(Theme.textSecondary)
-                        Link("Abrir EpicenterDSP Global", destination: URL(string: "epicenterdsp-global-dev://open")!)
-                            .buttonStyle(.borderedProminent).tint(Theme.red)
-                    }.padding()
-                }
-            }
-            .safeAreaInset(edge:.top) { Picker("Fuente",selection:$browse){ ForEach(BrowseMode.allCases,id:\.self){Text($0.rawValue).tag($0)} }.pickerStyle(.segmented).padding(.horizontal) }
             .navigationTitle(L("Música", "Music"))
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {

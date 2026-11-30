@@ -35,9 +35,6 @@ void fft(std::vector<std::complex<double>>& values) {
 void PCMExperiment::prepare(double sampleRate, int channels) {
     channels_ = channels;
     core_.prepare(sampleRate, channels, blockSize);
-    headphones_.prepare(sampleRate, channels);
-    lastHeadphones_ = false;
-    lastHeadphonesIntensity_ = -1;
     rate_.store(static_cast<unsigned>(sampleRate), std::memory_order_relaxed);
 }
 
@@ -47,27 +44,19 @@ void PCMExperiment::configure(bool enabled, float intensity) {
 
 void PCMExperiment::configure(bool enabled, bool headphones, float intensity,
                               float sweep, float width, float balance, float volume) {
-    const auto encode = [](float value) -> uint64_t {
-        return std::isfinite(value) ? std::lround(std::clamp(value, 0.0f, 100.0f) * 10) : 0;
-    };
-    configuration_.store(encode(intensity) | (encode(sweep) << 10) | (encode(width) << 20)
-        | (encode(balance) << 30) | (encode(volume) << 40)
-        | (uint64_t(enabled) << 50) | (uint64_t(headphones) << 51), std::memory_order_relaxed);
+    core_.configure({enabled, headphones, intensity, sweep, width, balance, volume});
 }
 
-void PCMExperiment::render(float* left, float* right, size_t frames) {
+void PCMExperiment::render(float* left, float* right, size_t frames, bool applyCeiling, bool trackMetrics) {
     if (!left || !frames || !channels_) return;
-    const auto setting = configuration_.load(std::memory_order_relaxed);
-    const auto value = [setting](unsigned shift) { return static_cast<float>((setting >> shift) & 1023) / 10; };
-    const bool enabled = (setting >> 50) & 1;
-    const bool headphones = (setting >> 51) & 1;
-    const float intensity = value(0);
-    const bool active = enabled && intensity > 0.01f;
-    const float volume = value(40);
-    if (headphones != lastHeadphones_) {
-        core_.reset();
-        headphones_.reset();
-        lastHeadphones_ = headphones;
+    if (!trackMetrics) {
+        core_.render(left, right, frames);
+        // Preserve float headroom for the downstream peak limiter.
+        for (size_t i = 0; i < frames; ++i) {
+            if (!std::isfinite(left[i])) left[i] = 0;
+            if (right && !std::isfinite(right[i])) right[i] = 0;
+        }
+        return;
     }
     const auto next = written_.load(std::memory_order_relaxed);
     const auto free = queueSize - (next - read_.load(std::memory_order_acquire));
@@ -76,33 +65,22 @@ void PCMExperiment::render(float* left, float* right, size_t frames) {
         queue_[(next + i) % queueSize] = {left[i], right ? right[i] : left[i], 0, 0};
     }
 
-    unsigned micros = 0;
+    const auto started = std::chrono::steady_clock::now();
+    const bool active = core_.render(left, right, frames);
+    const auto micros = active ? static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - started).count()) : 0;
     if (active) {
-        core_.setParameters(intensity, value(10), value(20), value(30), volume);
-        if (headphones && intensity != lastHeadphonesIntensity_) {
-            headphones_.setIntensity(intensity);
-            lastHeadphonesIntensity_ = intensity;
-        }
-        core_.setEnabled(true);
-        float* planes[] = {left, right};
-        const auto started = std::chrono::steady_clock::now();
-        if (headphones) headphones_.process(planes, channels_, frames);
-        else core_.process(planes, channels_, frames);
-        micros = static_cast<unsigned>(std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - started).count());
-        gate_.store(headphones ? 0 : core_.experimentGateEnvelope(), std::memory_order_relaxed);
-        synth_.store(headphones ? 0 : core_.experimentSynthEnvelope(), std::memory_order_relaxed);
+        gate_.store(core_.gateEnvelope(), std::memory_order_relaxed);
+        synth_.store(core_.synthEnvelope(), std::memory_order_relaxed);
         processed_.fetch_add(1, std::memory_order_relaxed);
     }
     unsigned clipped = 0;
     float peakSample = 0;
-    const float outputGain = enabled && (headphones || !active) ? volume / 100 : 1;
     for (size_t i = 0; i < frames; ++i) {
         // Final safety ceiling. A/B is identical below the ceiling when bypassed.
-        auto limit = [&clipped, &peakSample, outputGain](float value) {
-            value *= outputGain;
+        auto limit = [&clipped, &peakSample, applyCeiling](float value) {
             if (std::isfinite(value)) peakSample = std::max(peakSample, std::abs(value));
-            if (std::isfinite(value) && std::abs(value) <= 1) return value;
+            if (std::isfinite(value) && (!applyCeiling || std::abs(value) <= 1)) return value;
             ++clipped;
             return std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0;
         };

@@ -24,32 +24,13 @@ final class FusionLyricsIntegrationTests: XCTestCase {
         XCTAssertTrue(try LyricFiles.read(file).contains("Segunda"))
     }
 
-    func testLocalCommandsCannotStartWhileMusicKitOwnsTransport() {
+    func testLocalCommandsCannotStartWhileGlobalOwnsTransport() {
         let controller = NativePlaybackController.shared
         controller.setSourceSuspended(true)
         defer { controller.setSourceSuspended(false) }
         XCTAssertEqual(controller.play()["status"] as? String, "ignored")
         XCTAssertEqual(controller.next()["status"] as? String, "ignored")
         XCTAssertEqual(controller.previous()["status"] as? String, "ignored")
-    }
-
-    @MainActor func testDeniedAuthorizationStopsBeforeSubscriptionLookup() async {
-        let provider = AppleMusicProvider(requestAuthorization: { .denied })
-        await provider.connect()
-        XCTAssertFalse(provider.linked)
-        XCTAssertFalse(provider.authorized)
-        XCTAssertFalse(provider.capabilities.fullPlayback)
-        XCTAssertFalse(provider.message.isEmpty)
-    }
-
-    @MainActor func testAppleRightsAndDisconnect() {
-        let apple = AppleMusicProvider.shared
-        apple.disconnect()
-        XCTAssertFalse(apple.capabilities.fullPlayback)
-        XCTAssertFalse(apple.capabilities.customDSP)
-        let engine = LyricsEngine()
-        engine.load(Recording(id: "apple/test", title: "Test"))
-        if !FusionRights.appleLyrics { XCTAssertTrue(engine.choices.isEmpty); XCTAssertNil(engine.document) }
     }
 
     func testUnsuccessfulNetworkResponseNeverBecomesLyrics() async throws {

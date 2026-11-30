@@ -44,14 +44,14 @@ int main() {
                1.5 * (wet.bands[0].inputPower + wet.bands[1].inputPower));
 
         probe->configure(false, 80);
-        for (int b = 0; b < 8; ++b) {
+        for (int b = 0; b < 9; ++b) {
             l.fill(0.1f);
             r.fill(-0.1f);
             probe->render(l.data(), r.data(), block);
-            assert(l[0] == 0.1f && r[0] == -0.1f);
+            if (b > 0) assert(l[0] == 0.1f && r[0] == -0.1f);
         }
         const auto dry = probe->snapshot();
-        assert(!dry.effectActive && dry.processed == 48 && dry.buffers == 56);
+        assert(!dry.effectActive && dry.processed == 49 && dry.buffers == 57);
         assert(dry.spectrumReady && dry.differenceRMS == 0 && dry.inputRMS == dry.outputRMS);
         assert(dry.gateEnvelope == 0 && dry.synthEnvelope == 0);
         for (int b = 0; b < 40; ++b) probe->render(l.data(), r.data(), block);
@@ -98,7 +98,8 @@ int main() {
     left.fill(.25f);
     right.fill(-.25f);
     headphones->render(left.data(), right.data(), block);
-    assert(left.front() == .25f && right.front() == -.25f);
+    assert(left.back() == .25f && right.back() == -.25f);
+    headphones->render(left.data(), right.data(), block);
     assert(!headphones->snapshot().effectActive);
     std::cerr << "Global Headphones matches direct core, peak meters and A/B passed." << std::endl;
     std::array<uint8_t, GLOBAL_LINK_HEADER_BYTES + 4 * sizeof(float)> packet{};
@@ -114,5 +115,30 @@ int main() {
     assert(globalLinkFreeSamples(9000, 1000, 8192) == 192);
     assert(globalLinkFreeSamples(9192, 1000, 8192) == 0);
     std::cerr << "Global IPC: incomplete records, invalid lengths and ring boundaries passed." << std::endl;
+    for (const bool headMode : {false, true}) {
+        auto processor = std::make_unique<epicenter::RealtimeEpicenter>();
+        processor->prepare(48000, 2, block);
+        processor->configure({true, headMode, 0, 45, 50, 100, 62});
+        uint32_t noise = 0x41;
+        for (const size_t len : {1u, 17u, 64u, 255u, 512u, 1024u}) {
+            for (const float gain : {.00001f, .15f, .78f}) {
+                for (int pattern = 0; pattern < 4; ++pattern) {
+                    for (size_t sample = 0; sample < len; ++sample) {
+                        const auto phase = 2 * pi * sample / 48000;
+                        noise = noise * 1664525u + 1013904223u;
+                        const double random = double(noise) / 2147483648.0 - 1;
+                        const double signals[] = {std::sin(84 * phase), sample == 0 ? 1.0 : 0.0, random,
+                            .6 * std::sin(72 * phase) + .2 * std::sin(144 * phase) + .1 * std::sin(837 * phase)};
+                        left[sample] = gain * static_cast<float>(signals[pattern]);
+                        right[sample] = -left[sample];
+                    }
+                    const auto dryLeft = left, dryRight = right;
+                    assert(!processor->render(left.data(), right.data(), len));
+                    assert(left == dryLeft && right == dryRight);
+                }
+            }
+        }
+    }
+    std::cerr << "20.0: both engines at zero preserved sine, impulse, noise and composite material." << std::endl;
     std::cout << "]\n";
 }

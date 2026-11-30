@@ -1,6 +1,8 @@
-Desde la carpeta EpicenterDSP-Fusion-DEV en un Mac con Xcode:
+Desde el código privado de EpicenterDSP 20.0:
 brew install xcodegen
-bash ABRIR_APP_NATIVA.command
+bash ABRIR_APP_NATIVA.command --global
 
-Selecciona el esquema EpicenterDSP-Fusion-DEV y un simulador o tu iPhone.
-Para registrar el identificador de desarrollo, habilitar MusicKit y correr las pruebas, consulta docs/DEVELOPMENT_SETUP.md y docs/TESTING.md.
+Esquema: EpicenterDSP-20
+Destino: iPhone con iOS 27 o posterior para Tiempo real.
+Para pruebas en simulador abre el proyecto con bash ABRIR_APP_NATIVA.command.
+Ver docs/EPICENTERDSP_20.md para firma y validación.

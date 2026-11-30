@@ -1,11 +1,5 @@
 import Foundation
 
-enum MusicSource: String, CaseIterable { case local = "Música local", apple = "Apple Music" }
-struct SourceCapabilities {
-    var library = true, playlists = true, fullPlayback = true
-    var pcm = false, customDSP = false, systemEffects = false
-    var staticLyrics = false, timedLyrics = false
-}
 struct Recording: Equatable, Identifiable {
     let id: String
     let title: String
@@ -13,7 +7,6 @@ struct Recording: Equatable, Identifiable {
     var duration: Double = 0
     var art: String?
     var file: URL?
-    var hasLyrics: Bool?
 }
 
 struct PlaybackClock {

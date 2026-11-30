@@ -6,6 +6,8 @@ struct SettingsScreen: View {
     @ObservedObject private var theme = ThemeStore.shared
     @ObservedObject private var loc = LocalizationStore.shared
     @ObservedObject private var audio = AudioService.shared
+    @State private var showUpdateTour = false
+    @AppStorage("fusion.lrclib") private var useLRCLIB = false
     private let privacyURL = URL(string: "https://epicenterdsp.com/privacy/")!
     private let termsURL = URL(string: "https://epicenterdsp.com/terms/")!
 
@@ -29,9 +31,16 @@ struct SettingsScreen: View {
             ZStack {
                 BrandBackground()
                 List {
-                    Section("Servicios musicales") { AppleAccountView() }
+                    Button(L("Guía de EpicenterDSP 20.0", "EpicenterDSP 20.0 guide")) { showUpdateTour = true }
+                    if LRCLibProvider.available {
+                        Toggle(L("Buscar letras en línea", "Find lyrics online"), isOn: $useLRCLIB)
+                            .onChange(of: useLRCLIB) { _ in
+                                LyricsEngine.shared.clearCache()
+                                LyricsEngine.shared.load(LocalPlayback.shared.recording, force: true)
+                            }
+                    }
                     #if DEBUG
-                    NavigationLink("Fusion Lab"){FusionLab()}
+                    NavigationLink("Diagnóstico") { FusionLab() }
                     #endif
                     Section {
                         Picker(L("Tema", "Theme"), selection: $theme.mode) {
@@ -132,6 +141,7 @@ struct SettingsScreen: View {
             }
         }
         .navigationViewStyle(.stack)
+        .fullScreenCover(isPresented: $showUpdateTour) { UpdateTour { showUpdateTour = false } }
     }
 
     private func rowContent(_ title: String, _ icon: String) -> some View {

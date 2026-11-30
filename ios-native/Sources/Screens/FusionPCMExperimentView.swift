@@ -6,7 +6,6 @@ import UniformTypeIdentifiers
 
 struct FusionPCMExperimentView: View {
     @Environment(\.scenePhase) private var phase
-    @ObservedObject private var transport = FusionPlayback.shared
     @State private var experiment: FusionPCMExperiment?
     @State private var player: AVPlayer?
     @State private var scopedURL: URL?
@@ -106,7 +105,6 @@ struct FusionPCMExperimentView: View {
         }
         .onChange(of: effect) { _ in applyControls() }
         .onChange(of: intensity) { _ in applyControls() }
-        .onChange(of: transport.source) { value in if value == .apple && running { stop() } }
         .onChange(of: phase) { value in if value == .background && running { stop() } }
         .onDisappear(perform: stop)
         .task {
@@ -152,9 +150,11 @@ struct FusionPCMExperimentView: View {
     }
 
     @MainActor private func newExperiment(_ label: String) throws -> FusionPCMExperiment {
+        #if FUSION_GLOBAL
+        if #available(iOS 27.0, *), GlobalPlayback.shared.armed { throw ProbeError.globalActive }
+        #endif
         stop()
-        transport.returnToLocal()
-        transport.local.audio.setLocalFeedbackEnabled(false)
+        AudioService.shared.setLocalFeedbackEnabled(false)
         NativePlaybackController.shared.setSourceSuspended(true)
         running = true
         source = label
@@ -228,7 +228,7 @@ struct FusionPCMExperimentView: View {
         }
     }
 
-    private enum ProbeError: Int, Error { case protectedContent = 1, noTrack = 2, invalidFixture = 3 }
+    private enum ProbeError: Int, Error { case protectedContent = 1, noTrack = 2, invalidFixture = 3, globalActive = 4 }
 
     @MainActor private func openLibraryPicker() {
         MPMediaLibrary.requestAuthorization { status in
@@ -267,9 +267,9 @@ struct FusionPCMExperimentView: View {
         if let scopedURL { scopedURL.stopAccessingSecurityScopedResource() }
         scopedURL = nil
         running = false
-        if heldTransport && transport.source == .local {
+        if heldTransport {
             NativePlaybackController.shared.setSourceSuspended(false)
-            transport.local.audio.setLocalFeedbackEnabled(true)
+            AudioService.shared.setLocalFeedbackEnabled(true)
         }
     }
 

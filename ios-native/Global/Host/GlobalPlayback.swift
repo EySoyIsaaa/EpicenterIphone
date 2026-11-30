@@ -4,6 +4,7 @@ import Combine
 import Foundation
 import UIKit
 
+@available(iOS 27.0, *)
 @MainActor
 final class GlobalPlayback: ObservableObject {
     static let shared = GlobalPlayback()
@@ -12,19 +13,22 @@ final class GlobalPlayback: ObservableObject {
     @Published private(set) var status = "Desactivado"
     @Published private(set) var physicalOutput = "—"
     @Published private(set) var receiving = false
+    #if DEBUG
     @Published private(set) var stats: [String: Any] = [:]
-    @Published var settings: GlobalSettings {
-        didSet {
-            if let data = try? JSONEncoder().encode(settings) { UserDefaults.standard.set(data, forKey: Self.defaultsKey) }
-            applySettings()
-        }
-    }
-
-    private static let defaultsKey = "fusion.global.controls"
+    #endif
+    @Published private(set) var outputActive = false
+    @Published private(set) var connectionFailed = false
+    @Published private(set) var interruptionNeedsResume = false
+    private var rendered: UInt64 = 0
+    private var lastRenderTime = -Double.infinity
+    @Published private(set) var safetyBlocked = false
+    private var ownsTransport = false
+    private var settingsSubscription: AnyCancellable?
+    private var appliedSettings: DSPConfiguration?
     private let link = MDPLinkReceiver.shared
     private var engine: AVAudioEngine?
     private var processor: GlobalAudio?
-    private var eq: AVAudioUnitEQ?
+    private var effects: EpicenterEffectsGraph?
     private var timer: Timer?
     private var observers: [NSObjectProtocol] = []
     private var activationWindow = UIBackgroundTaskIdentifier.invalid
@@ -34,10 +38,10 @@ final class GlobalPlayback: ObservableObject {
     private var nextRetry = 0.0
 
     private init() {
-        let stored = UserDefaults.standard.data(forKey: Self.defaultsKey)
-        var initial = stored.flatMap { try? JSONDecoder().decode(GlobalSettings.self, from: $0) } ?? GlobalSettings()
-        if initial.gains.count != EpicenterEqualizer.frequencies.count { initial.gains = GlobalSettings().gains }
-        settings = initial
+        settingsSubscription = AudioService.shared.$dsp
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.applySettings(AudioService.shared.dsp) }
+            }
         observe(AVAudioSession.routeChangeNotification) { [weak self] _ in self?.refreshRoute() }
         observe(.AVAudioEngineConfigurationChange) { [weak self] note in
             guard let self, self.armed, let active = self.engine, (note.object as? AVAudioEngine) === active, !active.isRunning else { return }
@@ -50,11 +54,14 @@ final class GlobalPlayback: ObservableObject {
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             if type == .began {
                 self.interrupted = true
+                self.outputActive = false
+                self.interruptionNeedsResume = true
                 self.stopEngine()
                 self.status = "Interrupción de iOS"
             } else {
                 let flags = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
                 self.interrupted = !AVAudioSession.InterruptionOptions(rawValue: flags).contains(.shouldResume)
+                self.interruptionNeedsResume = self.interrupted
                 self.status = self.interrupted ? "Vuelve a activar Global para reanudar" : "Esperando PCM"
             }
         }
@@ -74,7 +81,10 @@ final class GlobalPlayback: ObservableObject {
     func setArmed(_ on: Bool) {
         guard on != armed else { return }
         if !on { stop(); return }
+        connectionFailed = false
+        interruptionNeedsResume = false
         guard link.start() else {
+            connectionFailed = true
             status = "No se pudo escuchar en localhost. Consulta Console."
             return
         }
@@ -108,9 +118,11 @@ final class GlobalPlayback: ObservableObject {
         timer = nil
         stopEngine()
         link.stop()
+        releaseTransport()
         receiving = false
+        outputActive = false
+        safetyBlocked = false
         status = "Desactivado"
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func stopEngine() {
@@ -118,7 +130,11 @@ final class GlobalPlayback: ObservableObject {
         engine?.stop()
         engine = nil
         processor = nil
-        eq = nil
+        effects = nil
+        appliedSettings = nil
+        rendered = 0
+        lastRenderTime = -Double.infinity
+        outputActive = false
     }
 
     private func refreshRoute() {
@@ -128,7 +144,8 @@ final class GlobalPlayback: ObservableObject {
             EpicenterGlobalRoute.matches(name: port.portName, uid: port.uid)
         }
         let approvedOutput = outputs.contains { $0.portType != .airPlay }
-        processor?.permitsOutput = !ownRoute && approvedOutput
+        safetyBlocked = ownRoute || !approvedOutput
+        processor?.permitsOutput = !safetyBlocked
         physicalOutput = (ownRoute || !approvedOutput)
             ? "Sin salida física local segura"
             : outputs.map(\.portName).joined(separator: " · ")
@@ -148,44 +165,56 @@ final class GlobalPlayback: ObservableObject {
 
         let graph = AVAudioEngine()
         let source = GlobalAudio()
-        let equalizer = AVAudioUnitEQ(numberOfBands: EpicenterEqualizer.frequencies.count)
-        for (band, frequency) in zip(equalizer.bands, EpicenterEqualizer.frequencies) {
-            band.filterType = .parametric
-            band.frequency = frequency
-            band.bandwidth = 1.0 / 3.0
-            band.bypass = false
+        let effects = EpicenterEffectsGraph()
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2) else {
+            throw CocoaError(.featureUnsupported)
         }
-        let protection = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
-            componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
-            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
-        let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)
         graph.attach(source.source)
-        graph.attach(equalizer)
-        graph.attach(protection)
-        graph.connect(source.source, to: equalizer, format: format)
-        graph.connect(equalizer, to: protection, format: format)
-        graph.connect(protection, to: graph.mainMixerNode, format: format)
+        effects.attach(to: graph)
+        effects.connect(source.source, to: graph, format: format)
+        self.effects = effects
+        processor = source
+        applySettings(AudioService.shared.dsp)
         graph.prepare()
         // AVAudioEngine negotiates the device rate at the physical output.
         try graph.start()
         engine = graph
-        processor = source
-        eq = equalizer
-        applySettings()
         refreshRoute()
     }
 
-    private func applySettings() {
-        processor?.configure(enabled: !settings.bypass, headphones: settings.headphones,
-            intensity: Float(settings.intensity), sweep: Float(settings.sweep),
-            width: Float(settings.width), balance: Float(settings.balance), volume: Float(settings.volume))
-        guard let eq else { return }
-        let active = settings.eqEnabled && !settings.bypass
-        eq.bypass = !active
-        let gains = Array((settings.gains + Array(repeating: 0, count: 31)).prefix(31)).map(Float.init)
-        for (band, gain) in zip(eq.bands, gains) { band.gain = active ? min(8, max(-8, gain)) : 0 }
-        let preamp = settings.preamp == 0 ? -EpicenterEqualizer.headroom(for: gains) : Float(settings.preamp)
-        eq.globalGain = active ? preamp : 0
+    private func applySettings(_ configuration: DSPConfiguration) {
+        guard let processor, let effects, configuration != appliedSettings else { return }
+        processor.configure(enabled: configuration.enabled, headphones: configuration.headphones,
+            intensity: Float(configuration.intensity), sweep: Float(configuration.sweep),
+            width: Float(configuration.width), balance: Float(configuration.balance), volume: Float(configuration.volume))
+        if appliedSettings?.eqEnabled != configuration.eqEnabled || appliedSettings?.bands != configuration.bands {
+            effects.applyEQ(enabled: configuration.eqEnabled, gains: configuration.bands.map(Float.init))
+        }
+        if appliedSettings?.preamp != configuration.preamp {
+            effects.applyPreamp(Float(configuration.preamp), animated: engine?.isRunning == true)
+        }
+        if appliedSettings?.reverb != configuration.reverb || appliedSettings?.reverbAmount != configuration.reverbAmount {
+            effects.applyReverb(enabled: configuration.reverb, amount: Float(configuration.reverbAmount))
+        }
+        if appliedSettings?.hall != configuration.hall || appliedSettings?.hallAmount != configuration.hallAmount {
+            effects.applyHall(enabled: configuration.hall, amount: Float(configuration.hallAmount))
+        }
+        appliedSettings = configuration
+    }
+
+    private func holdTransport() {
+        guard !ownsTransport else { return }
+        ownsTransport = true
+        AudioService.shared.setLocalFeedbackEnabled(false)
+        NativePlaybackController.shared.setSourceSuspended(true, releaseSession: true)
+    }
+
+    private func releaseTransport() {
+        guard ownsTransport else { return }
+        ownsTransport = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        NativePlaybackController.shared.setSourceSuspended(false)
+        AudioService.shared.setLocalFeedbackEnabled(true)
     }
 
     private func tick() {
@@ -197,26 +226,36 @@ final class GlobalPlayback: ObservableObject {
             lastPCMTime = now
         }
         receiving = link.hasPeer && now - lastPCMTime < 0.75
-        if link.hasPeer, engine?.isRunning != true, now >= nextRetry {
+        if receiving, engine?.isRunning != true, now >= nextRetry {
             nextRetry = now + 1
-            do { try startEngine() }
+            holdTransport()
+            do { try startEngine(); connectionFailed = false }
             catch {
+                stopEngine()
+                releaseTransport()
+                connectionFailed = true
                 let error = error as NSError
                 status = "\(error.domain) (\(error.code))"
                 return
             }
-        } else if !link.hasPeer, engine != nil {
+        } else if !link.hasPeer, ownsTransport {
             stopEngine()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            releaseTransport()
         }
         refreshRoute()
-        if receiving, processor?.permitsOutput == true {
+        if let processor, processor.renderedFrames != rendered {
+            rendered = processor.renderedFrames
+            lastRenderTime = now
+        }
+        outputActive = receiving && !safetyBlocked && now - lastRenderTime < 0.75
+        if outputActive {
             status = "PCM recibido · salida activa"
             endActivationWindow()
         }
         else if receiving { status = "PCM recibido · salida física bloqueada" }
         else if link.hasPeer { status = "Enlace localhost abierto · esperando PCM" }
         else { status = "Escuchando · Elige EpicenterDSP Global en el Centro de control" }
+        #if DEBUG
         var values = processor?.measurements() ?? [:]
         values["framesIn"] = received
         values["buffersIn"] = link.receivedBuffers
@@ -232,19 +271,8 @@ final class GlobalPlayback: ObservableObject {
             values["outputMs"] = session.outputLatency * 1000
         }
         stats = values
+        #endif
     }
 }
 
-struct GlobalSettings: Codable {
-    var bypass = true
-    var headphones = false
-    var eqEnabled = false
-    var intensity = 70.0
-    var sweep = 45.0
-    var width = 50.0
-    var balance = 100.0
-    var volume = 100.0
-    var gains = Array(repeating: 0.0, count: 31)
-    var preamp = 0.0
-}
 #endif

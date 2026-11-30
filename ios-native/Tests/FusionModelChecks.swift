@@ -31,6 +31,22 @@ import Foundation
         queue.setQueue(trackIds: ["a", "b", "c"], startIndex: 1)
         queue.enqueue(["a"], playNext: true)
         precondition(queue.currentTrackId == "b" && queue.trackIds == ["b", "a", "c"])
+        var settings = DSPConfiguration()
+        precondition(settings.preamp == 0)
+        settings.preamp = 5.98
+        settings.bands[7] = 3
+        let data = try JSONEncoder().encode(settings)
+        let restored = DSPConfiguration.load(data)
+        precondition(restored?.preamp == 6 && restored?.bands[7] == 3)
+        var old = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        old.removeValue(forKey: "storedPreamp")
+        let legacy = try JSONSerialization.data(withJSONObject: old)
+        precondition(DSPConfiguration.load(legacy)?.preamp == 0)
+        let preset = try JSONDecoder().decode(EQPreset.self, from: Data(#"{"name":"Older preset","gains":[0,1]}"#.utf8))
+        precondition(preset.effectivePreamp == 0)
+        settings.preamp = 90
+        precondition(settings.preamp == 12)
+        print("20.0 Preamp limits, persistence and legacy defaults passed.")
         print("Swift recording match, version, clock, buffering, pause, resume, seek, song change, line selection and native queue checks passed.")
     }
 }

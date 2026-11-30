@@ -1,10 +1,9 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum NowPlayingMode { case normal, lyrics }
 struct FusionLyricsView: View {
     @ObservedObject var engine = LyricsEngine.shared
-    @ObservedObject var playback = FusionPlayback.shared
+    @ObservedObject var playback = LocalPlayback.shared
     @State private var manualUntil = Date.distantPast
     @State private var editor = false
     @State private var importer = false
@@ -16,7 +15,7 @@ struct FusionLyricsView: View {
             HStack {
                 Text(engine.source).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                if engine.recording?.id.hasPrefix("apple/") != true || FusionRights.appleLyrics {
+                if engine.recording != nil {
                     Menu {
                         ForEach(engine.choices) { choice in Button(choice.source) { engine.select(choice) } }
                         Button("Adelantar 100 ms") { engine.setOffset(engine.offset + 100) }
@@ -30,7 +29,10 @@ struct FusionLyricsView: View {
             if !engine.status.isEmpty { Text(engine.status).foregroundStyle(.secondary) }
             if !feedback.isEmpty { Text(feedback).font(.caption) }
             if let doc = engine.document {
-                TimelineView(.animation(minimumInterval: 1.0 / 60, paused:!playback.active.playing)) { _ in
+                if doc.mode == "static" {
+                    Text(L("Letra sin sincronizar", "Unsynced lyrics")).font(.caption).foregroundStyle(Theme.textSecondary)
+                }
+                TimelineView(.animation(minimumInterval: 1.0 / 60, paused:!playback.playing)) { _ in
                     let ms = Int(playback.displayPosition() * 1000) + engine.offset
                     let active = doc.active(ms)
                     ScrollViewReader { proxy in
@@ -46,7 +48,7 @@ struct FusionLyricsView: View {
                                     }.font(.title.bold()).foregroundColor(isActive || doc.mode == "static" ? .white : .white.opacity(0.48))
                                         .frame(maxWidth: .infinity, alignment: .leading).id(i)
                                         .contentShape(Rectangle()).onTapGesture {
-                                            if line.ms >= 0 { playback.active.seek(max(0, Double(line.ms - engine.offset) / 1000)); playback.update(); manualUntil = .distantPast }
+                                            if line.ms >= 0 { playback.seek(max(0, Double(line.ms - engine.offset) / 1000)); manualUntil = .distantPast }
                                         }
                                 }
                             }.padding(.vertical, 16)
@@ -84,5 +86,22 @@ struct FusionLyricsView: View {
                 } catch { feedback = "No se pudo importar la letra." }
             }
         }
+    }
+}
+
+struct LyricsScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var transport = LocalPlayback.shared
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                LyricsBackdrop(path: transport.recording?.art)
+                FusionLyricsView().padding(.horizontal, 20)
+            }
+            .navigationTitle(transport.recording?.title ?? L("Letra", "Lyrics"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("Cerrar", "Close")) { dismiss() }.accessibilityIdentifier("lyrics.close") } }
+        }.navigationViewStyle(.stack).preferredColorScheme(.dark)
     }
 }

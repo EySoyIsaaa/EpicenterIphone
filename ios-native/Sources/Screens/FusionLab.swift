@@ -1,6 +1,5 @@
 #if DEBUG
     import SwiftUI
-    import Darwin
     import AVFoundation
     import UniformTypeIdentifiers
 
@@ -12,39 +11,42 @@
         func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
     }
     struct FusionLab: View {
-        @ObservedObject var player = FusionPlayback.shared
-        @ObservedObject var lyrics = LyricsEngine.shared
-        @ObservedObject var account = AppleMusicProvider.shared
-        @AppStorage("fusion.lrclib") var lrclib = false
-        @State private var exporting = false
-        @State private var report = FusionReport("")
-        var metrics: [String] {
-            let s = AVAudioSession.sharedInstance(), p = player.active
-            let audio = player.local.audio
-            var usage = rusage()
-            let measured = getrusage(RUSAGE_SELF, &usage) == 0
-            let userTime = Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1_000_000
-            let systemTime = Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1_000_000
-            let cpu = measured ? String(format: "%.2f s", userTime + systemTime) : "—"
-            let memory = measured ? String(format: "%.1f MiB", Double(usage.ru_maxrss) / 1_048_576) : "—"
-            return ["CPU acumulada del proceso · " + cpu, "Pico de memoria del proceso · " + memory, "Fuente · " + p.source.rawValue, "Autorización MusicKit · \(account.authorized)", "Vinculado · \(account.linked)", "Suscripción de catálogo · \(account.subscribed)",
-                    "Reproducción · \(p.playing)", "Posición · \(String(format: "%.2f", p.position)) s",
-                    "Acceso PCM · \(p.capabilities.pcm)", "EpicenterDSPCore activo · \(p.capabilities.customDSP && p.playing && audio.epicenterEnabled)",
-                    "Backend · " + (player.source == .apple ? "MusicKit" : (audio.customPath ? "AVAudioEngine · PCM" : "AVAudioEngine")),
-                    "EQ / Reverb / Hall · \(player.source == .local && audio.eqEnabled) / \(player.source == .local && audio.reverbEnabled) / \(player.source == .local && audio.concertHallEnabled)",
-                    "Salida del sistema · \(Int(s.sampleRate)) Hz · \(s.outputNumberOfChannels) canales",
-                    "Búfer E/S · \(s.ioBufferDuration * 1000) ms", "Latencia de salida reportada · \(s.outputLatency * 1000) ms",
-                    "Letras · \(lyrics.document?.mode ?? "—")", "Línea · \(lyrics.document?.active(Int(p.position * 1000) + lyrics.offset).map { String($0 + 1) } ?? "—")",
-                    "Desfase · \(lyrics.offset) ms", "Entradas en caché · \(lyrics.cachedCount)"]
+        @ObservedObject private var lyrics = LyricsEngine.shared
+
+        var body: some View {
+            List {
+                NavigationLink("Pruebas de procesamiento PCM") { FusionPCMExperimentView() }
+                #if FUSION_GLOBAL
+                if #available(iOS 27, *) { NavigationLink("Diagnóstico de ruta Global") { GlobalRouteDiagnostics() } }
+                #endif
+                Button("Limpiar caché de letras") { lyrics.clearCache() }
+            }.navigationTitle("Diagnóstico")
         }
-        var body: some View { List {
-            NavigationLink("Pruebas de procesamiento PCM") { FusionPCMExperimentView() }
-            Text(player.recording?.title ?? "Sin pista")
-            ForEach(metrics, id: \.self) { Text($0) }
-            Text(lyrics.source); Text(lyrics.status); Text(account.message)
-            Toggle("Buscar en LRCLIB", isOn: $lrclib).disabled(!FusionRights.lrclib).onChange(of: lrclib) { _ in lyrics.clearCache(); lyrics.load(lyrics.recording, force: true) }
-            Button("Limpiar caché de letras") { lyrics.clearCache() }
-            Button("Exportar diagnóstico") { report = FusionReport(metrics.joined(separator: "\n")); exporting = true }
-        }.navigationTitle("Fusion Lab").fileExporter(isPresented: $exporting, document: report, contentType: .plainText, defaultFilename: "Fusion-diagnostico") { _ in }}
     }
+
+    #if FUSION_GLOBAL
+    @available(iOS 27, *)
+    private struct GlobalRouteDiagnostics: View {
+        @ObservedObject private var global = GlobalPlayback.shared
+        var body: some View {
+            List {
+                Text(global.status)
+                Text(global.physicalOutput)
+                ForEach(global.stats.keys.sorted(), id: \.self) { key in
+                    if let value = global.stats[key] as? NSNumber {
+                        LabeledContent(key) { Text(value.stringValue).monospacedDigit() }
+                    }
+                }
+                if let bands = global.stats["bands"] as? [[Double]] {
+                    ForEach(bands.indices, id: \.self) { i in
+                        let band = bands[i]
+                        if band.count == 4 {
+                            Text("\(Int(band[0]))–\(Int(band[1])) Hz · \(band[2]) → \(band[3])")
+                        }
+                    }
+                }
+            }.navigationTitle("Global")
+        }
+    }
+    #endif
 #endif

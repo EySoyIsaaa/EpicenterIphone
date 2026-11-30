@@ -1,18 +1,14 @@
-# EpicenterDSP Global para iOS
+# EpicenterDSP 20.0
 
-Proyecto experimental de EpicenterDSP para iPhone. La extensión MediaDevice registra una salida que procesa con Epicenter el PCM que iOS le entrega. El proyecto incluye la app Global, su extensión y el reproductor nativo Fusion con música local, Apple Music y letras.
-
-## Descargar y abrir en el Mac
+Reproductor nativo de iOS con Epicenter Classic, Headphones, ecualizador de 31 bandas, Preamp y efectos. La edición con MediaDevice incorpora **Tiempo real** dentro de la misma app y aloja la extensión de ruta.
 
 ```sh
-git clone https://github.com/EySoyIsaaa/epicenterdsp-global-ios.git
-cd epicenterdsp-global-ios
 brew install xcodegen
 bash ABRIR_APP_NATIVA.command --global
 ```
 
-Usa Xcode con el SDK iPhoneOS 27 o posterior. Selecciona el esquema **EpicenterDSP-Global**, configuración Debug y un iPhone con iOS 27 o posterior. Configura tu equipo de firma en los dos targets Global. La ruta MediaDevice necesita validación física. Los dos núcleos DSP y el formato de transporte se probaron en escritorio.
+Para ejecutar la edición local en simulador o en un iPhone sin la extensión, usa `bash ABRIR_APP_NATIVA.command`. La edición unificada requiere Xcode con SDK de iPhoneOS 27 y un iPhone con iOS 27 para comprobar la ruta Global. El destino de la app conserva iOS 15.6.
 
-- [Instalación, firma y protocolo de pruebas](docs/GLOBAL_IOS.md)
-- [Estado de desarrollo](GLOBAL_DEVELOPMENT_STATUS.md)
-- [Mediciones de las pruebas DSP](docs/integrity/global-dsp-checks.json)
+- [Implementación, firma y pruebas de la 20.0](docs/EPICENTERDSP_20.md)
+- [Resultados de las pruebas](docs/integrity/20-portable-dsp.json)
+- [Estado del respaldo funcional](GLOBAL_DEVELOPMENT_STATUS.md)

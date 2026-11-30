@@ -53,7 +53,7 @@ final class NativePlaybackController {
     }
 
     private var sourceSuspended = false
-    func setSourceSuspended(_ suspended: Bool) {
+    func setSourceSuspended(_ suspended: Bool, releaseSession: Bool = false) {
         queue.sync {
             guard suspended != sourceSuspended else { return }
             sourceSuspended = suspended
@@ -63,6 +63,10 @@ final class NativePlaybackController {
                 wasPlayingBeforeInterruption = false
                 emit("playbackStateChanged", engine.playbackState(queue:queueManager.dictionary))
                 remoteCommandManager.detach()
+                if releaseSession {
+                    nowPlayingManager.clear()
+                    sessionManager.deactivateIfPossible()
+                }
             } else { configureRemoteCommands() }
         }
     }
@@ -351,6 +355,14 @@ final class NativePlaybackController {
         }
     }
 
+
+    func setPreamp(_ db: Double) -> [String: Any] {
+        queue.sync {
+            let result = engine.setPreamp(db)
+            emit("playbackStateChanged", engine.playbackState(queue: queueManager.dictionary))
+            return result
+        }
+    }
 
     func setEqEnabled(_ enabled: Bool) -> [String: Any] {
         queue.sync {

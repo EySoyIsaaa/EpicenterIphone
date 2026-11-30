@@ -1,4 +1,4 @@
-name: EpicenterDSP-Fusion-DEV
+name: EpicenterDSP-20
 options:
   deploymentTarget:
     iOS: "15.6"
@@ -7,8 +7,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "12.0.0"
-    CURRENT_PROJECT_VERSION: "22"
+    MARKETING_VERSION: "20.0"
+    CURRENT_PROJECT_VERSION: "23"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_LANGUAGE: es
     # DEVELOPMENT_TEAM: XXXXXXXXXX   # opcional: pon tu Team ID o selecciona el equipo en Xcode
@@ -16,12 +16,8 @@ settings:
 targets:
   EpicenterDSP:
     type: application
-    productName: EpicenterDSP Fusion
+    productName: EpicenterDSP
     platform: iOS
-    preBuildScripts:
-      - name: Development build only
-        script: |
-          [ "$CONFIGURATION" = Debug ] || { echo "Fusion DEV requires Debug"; exit 1; }
     sources:
       - path: ../fusion/pcm
       - path: ../fusion/lyrics
@@ -37,7 +33,6 @@ targets:
       - path: ../plugins/epicenter-native-ios/ios/CarPlay
         name: Services/CarPlay
     dependencies:
-      - sdk: MusicKit.framework
       - sdk: AVFoundation.framework
       - sdk: AudioToolbox.framework
       - sdk: MediaToolbox.framework
@@ -50,7 +45,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev
-        PRODUCT_NAME: EpicenterDSP Fusion
+        PRODUCT_NAME: EpicenterDSP
         PRODUCT_MODULE_NAME: EpicenterDSP
         CODE_SIGN_IDENTITY: Apple Development
         INFOPLIST_FILE: Support/Info.plist
@@ -66,7 +61,7 @@ targets:
       configs:
         Debug:
           GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) DEBUG=1"
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG EPICENTER_LRCLIB"
 
   EpicenterDSPTests:
     type: bundle.unit-test
@@ -91,7 +86,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
 
 schemes:
-  EpicenterDSP-Fusion-DEV:
+  EpicenterDSP-20:
     build:
       targets:
         EpicenterDSP: all

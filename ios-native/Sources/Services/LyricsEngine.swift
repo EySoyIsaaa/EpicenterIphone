@@ -6,12 +6,11 @@ import Combine
 struct LyricChoice: Identifiable {
     let id: String, source: String, raw: String
     var score = 100, instrumental = false
+    var timed = false
 }
 protocol LyricsProvider {
     func lookup(_ recording: Recording) async throws -> [LyricChoice]
 }
-// A contracted adapter must supply genuine results and enforce its agreement.
-protocol LicensedLyricsProvider: LyricsProvider {}
 enum LyricFiles {
     static func key(_ r: Recording) -> String {
         SHA256.hash(data: Data([r.id, r.isrc, r.album, String(r.duration)].joined(separator: "|").utf8)).map { String(format: "%02x", $0) }.joined()
@@ -77,6 +76,7 @@ struct LRCLibProvider: LyricsProvider {
                 await LyricsRequestBudget.shared.throttle(Double(http.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60)
                 throw URLError(.resourceUnavailable)
             }
+            if http.statusCode == 404 { return Data() }
             if http.statusCode == 503 && attempt == 0 { continue }
             guard http.statusCode == 200, response.expectedContentLength <= 4_194_304 else { throw URLError(.badServerResponse) }
             var data = Data()
@@ -88,19 +88,62 @@ struct LRCLibProvider: LyricsProvider {
         }
         throw URLError(.resourceUnavailable)
     }
-    func lookup(_ r: Recording) async throws -> [LyricChoice] {
-        guard FusionRights.lrclib, UserDefaults.standard.bool(forKey: "fusion.lrclib"),!r.artist.isEmpty else { return [] }
-        var u = URLComponents(string: "https://lrclib.net/api/search")!
-        u.queryItems = [URLQueryItem(name: "track_name", value: r.title), URLQueryItem(name: "artist_name", value: r.artist)]
-        var req = URLRequest(url: u.url!); req.timeoutInterval = 8
-        req.setValue("EpicenterDSP Fusion DEV/1 (https://epicenterdsp.com)", forHTTPHeaderField: "User-Agent")
-        let data = try await Self.fetch(req)
+    static var available: Bool {
+        #if EPICENTER_LRCLIB
+        return true
+        #else
+        return false
+        #endif
+    }
 
-        return try JSONDecoder().decode([LyricsMatch.Hit].self, from: data).prefix(20).map { h in
-            LyricChoice(id: "lrclib/\(h.id)", source: "LRCLIB · \(h.trackName) · \(h.albumName ?? "")", raw: h.syncedLyrics ?? h.plainLyrics ?? "", score: LyricsMatch.score(r, h), instrumental: h.instrumental)
-        }.sorted { $0.score > $1.score }
+    func lookup(_ recording: Recording) async throws -> [LyricChoice] {
+        let title = recording.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = recording.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.available, UserDefaults.standard.bool(forKey: "fusion.lrclib"),
+              !LyricsMatch.normalized(title).isEmpty, !LyricsMatch.normalized(artist).isEmpty else { return [] }
+        let metadata = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
+
+        func lookupEndpoint(_ endpoint: String, _ query: [URLQueryItem]) async throws -> Data {
+            var url = URLComponents()
+            url.scheme = "https"
+            url.host = "lrclib.net"
+            url.path = "/api/" + endpoint
+            url.queryItems = query
+            guard let address = url.url else { throw URLError(.badURL) }
+            var request = URLRequest(url: address, timeoutInterval: 8)
+            request.setValue("EpicenterDSP/20.0 (https://epicenterdsp.com)", forHTTPHeaderField: "User-Agent")
+            return try await Self.fetch(request)
+        }
+
+        func choice(_ hit: LyricsMatch.Hit) -> LyricChoice {
+            LyricChoice(id: "lrclib/\(hit.id)", source: "LRCLIB · \(hit.trackName) · \(hit.albumName ?? "")",
+                raw: hit.syncedLyrics ?? hit.plainLyrics ?? "", score: LyricsMatch.score(recording, hit),
+                instrumental: hit.instrumental, timed: hit.syncedLyrics?.isEmpty == false)
+        }
+
+        var plainExact: LyricChoice?
+        if recording.duration.isFinite, recording.duration > 0, recording.duration < 172800 {
+            let data = try await lookupEndpoint("get", metadata + [
+                URLQueryItem(name: "album_name", value: recording.album.trimmingCharacters(in: .whitespacesAndNewlines)),
+                URLQueryItem(name: "duration", value: String(Int(recording.duration.rounded())))
+            ])
+            if !data.isEmpty {
+                let hit = choice(try JSONDecoder().decode(LyricsMatch.Hit.self, from: data))
+                if hit.score >= 90 {
+                    if hit.timed || hit.instrumental { return [hit] }
+                    if !hit.raw.isEmpty { plainExact = hit }
+                }
+            }
+        }
+        let data = try await lookupEndpoint("search", metadata)
+        guard !data.isEmpty else { return plainExact.map { [$0] } ?? [] }
+        var results = try JSONDecoder().decode([LyricsMatch.Hit].self, from: data).prefix(20)
+            .map(choice).filter { !$0.raw.isEmpty || $0.instrumental }
+        if let plainExact, !results.contains(where: { $0.id == plainExact.id }) { results.append(plainExact) }
+        return results.sorted { $0.score > $1.score }
     }
 }
+
 extension URLSession {
     static let fusionEphemeral: URLSession = {
         let c = URLSessionConfiguration.ephemeral; c.urlCache = nil; c.httpCookieStorage = nil; c.timeoutIntervalForResource = 15; return URLSession(configuration: c)
@@ -116,9 +159,7 @@ extension URLSession {
     @Published var offset = 0
     @Published private(set) var recording: Recording?
     private var request: Task<Void, Never>?, rendering: Task<Void, Never>?, generation = 0
-    private let licensed: [LicensedLyricsProvider]
-    init(licensed: [LicensedLyricsProvider] = []) { self.licensed = licensed }
-    private var cache: [String: [LyricChoice]] = [:]
+    private var cache: [String: (Date, [LyricChoice])] = [:]
     func clearCache() { cache.removeAll() }
     var cachedCount: Int { cache.count }
     func load(_ r: Recording?, force: Bool = false, includeAlternates: Bool = false) {
@@ -126,36 +167,53 @@ extension URLSession {
         request?.cancel(); rendering?.cancel(); generation += 1; let token = generation
         recording = r; choices = []; document = nil; source = ""; status = ""; offset = 0
         guard let r else { return }
-        guard !r.id.hasPrefix("apple/") || FusionRights.appleLyrics else { status = "Letras externas sin autorización para Apple Music."; return }
         let key = LyricFiles.key(r)
         offset = UserDefaults.standard.integer(forKey: "fusion.offset." + key)
-        if !force, let hit = cache[key] { apply(hit, key: key); return }
-        status = "Buscando letras…"
+        if !force, let hit = cache[key], Date().timeIntervalSince(hit.0) < 900 { apply(hit.1, key: key); return }
+        status = L("Buscando letras…", "Looking for lyrics…")
         request = Task {
             var results: [LyricChoice] = [], failed = false
-            let providers: [LyricsProvider] = [ManualLyricsProvider(), LocalLRCProvider(), EmbeddedLyricsProvider()]
+            let providers: [LyricsProvider] = [EmbeddedLyricsProvider(), LocalLRCProvider(), ManualLyricsProvider()]
             for provider in providers {
                 do { try Task.checkCancellation(); results += try await provider.lookup(r) }
                 catch { if Task.isCancelled { return }; failed = true }
             }
-            if results.isEmpty || includeAlternates {
-                let online: [LyricsProvider] = licensed.map { $0 as LyricsProvider } + [LRCLibProvider()]
-                for provider in online {
-                    do { try Task.checkCancellation(); results += try await provider.lookup(r) }
-                    catch { if Task.isCancelled { return }; failed = true }
+            let candidates = results
+            results = await Task.detached(priority: .utility) {
+                candidates.map { candidate in
+                    var choice = candidate
+                    if let data = FusionParseLyrics(choice.raw),
+                       let parsed = try? JSONDecoder().decode(LyricDocument.self, from: data) {
+                        choice.timed = parsed.mode != "static" && !parsed.lines.isEmpty
+                    }
+                    return choice
                 }
+            }.value
+            if !results.contains(where: { $0.timed }) || includeAlternates {
+                do { results += try await LRCLibProvider().lookup(r) }
+                catch { if Task.isCancelled { return }; failed = true }
             }
             guard token == generation && !Task.isCancelled else { return }
-            if !failed && !results.isEmpty { if cache.count >= 12 { cache.removeAll() }; cache[key] = results }
+            if !failed {
+                if cache.count >= 12 { cache.removeAll() }
+                cache[key] = (Date(), results)
+            }
             apply(results, key: key)
-            if failed && results.isEmpty { status = "No se pudo consultar la fuente de letras." }
+            if failed && results.isEmpty { status = L("Sin conexión o sin respuesta de la fuente de letras.", "The lyrics source is offline or unreachable.") }
         }
     }
     private func apply(_ results: [LyricChoice], key: String) {
         choices = results
         let preferred = UserDefaults.standard.string(forKey: "fusion.choice." + key)
-        let auto = results.first { !$0.id.hasPrefix("lrclib/") } ?? (results.filter { $0.score >= 90 }.count == 1 ? results.first { $0.score >= 90 } : nil)
-        guard let hit = results.first(where: { $0.id == preferred }) ?? auto else { status = results.isEmpty ? "Sin letras" : "Selecciona una coincidencia"; return }
+        let local = results.filter { !$0.id.hasPrefix("lrclib/") }
+        let approved = results.filter { $0.id.hasPrefix("lrclib/") && $0.score >= 90 }
+        let bestTimed = approved.filter { $0.timed || $0.instrumental }
+        let strongest = bestTimed.isEmpty ? approved : bestTimed
+        let bestRemote: LyricChoice? = strongest.first.flatMap { best in
+            strongest.dropFirst().first.map { $0.score >= best.score - 5 } == true ? nil : best
+        }
+        let auto = local.first { $0.timed } ?? bestRemote ?? local.first
+        guard let hit = results.first(where: { $0.id == preferred }) ?? auto else { status = results.isEmpty ? L("Sin letras", "No lyrics available") : L("Selecciona una coincidencia", "Choose a match"); return }
         select(hit, persist: false)
     }
     func select(_ hit: LyricChoice, persist: Bool = true) {
@@ -170,12 +228,12 @@ extension URLSession {
             }.value
             guard !Task.isCancelled && generation == token else { return }
             document = parsed
-            status = hit.instrumental ? "Instrumental" : parsed?.lines.isEmpty != false ? "Sin letras válidas" : ""
+            status = hit.instrumental ? L("Canción instrumental", "Instrumental track") : parsed?.lines.isEmpty != false ? L("Sin letras válidas", "No valid lyrics") : ""
         }
     }
     func setOffset(_ value: Int) { guard let r = recording else { return }; offset = value; UserDefaults.standard.set(value, forKey: "fusion.offset." + LyricFiles.key(r)) }
     func save(_ text: String, for id: String) throws {
-        guard let r = recording, r.id == id,!id.hasPrefix("apple/") || FusionRights.appleLyrics else { throw URLError(.cancelled) }
+        guard let r = recording, r.id == id else { throw URLError(.cancelled) }
         guard text.utf8.count <= 1048576 else { throw CocoaError(.fileWriteOutOfSpace) }
         try text.write(to: LyricFiles.manual(r), atomically: true, encoding: .utf8)
         UserDefaults.standard.set("manual", forKey: "fusion.choice." + LyricFiles.key(r))

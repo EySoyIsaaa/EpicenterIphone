@@ -100,7 +100,7 @@ struct DspScreen: View {
                         disabled: secondaryDisabled) { audio.setWidth($0) }
             KnobControl(label: "Balance", value: audio.balance, range: 0...100, unit: "%",
                         disabled: secondaryDisabled) { audio.setBalance($0) }
-            KnobControl(label: L("Volumen", "Volume"), value: audio.volume, range: 0...150, unit: "%",
+            KnobControl(label: L("Volumen", "Volume"), value: audio.volume, range: 0...100, unit: "%",
                         disabled: !audio.epicenterEnabled) { audio.setVolume($0) }
         }
         .padding(.vertical, 16)

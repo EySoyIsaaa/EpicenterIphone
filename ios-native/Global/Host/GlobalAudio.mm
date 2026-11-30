@@ -8,9 +8,15 @@
 
 namespace {
 constexpr uint32_t framesPerSlice = fusion::PCMExperiment::blockSize;
+#if DEBUG
+constexpr bool trackMetrics = true;
+#else
+constexpr bool trackMetrics = false;
+#endif
 struct RenderState {
     fusion::PCMExperiment processor;
     std::atomic_bool permitsOutput{false};
+    std::atomic<uint64_t> renderedFrames{0};
     std::array<float, framesPerSlice * 2> interleaved{};
 };
 }
@@ -47,7 +53,8 @@ struct RenderState {
             std::fill(right + offset + received, right + offset + count, 0);
             if (received) {
                 *silent = NO;
-                state->processor.render(left + offset, right + offset, received);
+                state->renderedFrames.fetch_add(received, std::memory_order_relaxed);
+                state->processor.render(left + offset, right + offset, received, false, trackMetrics);
             }
         }
         return noErr;
@@ -55,6 +62,7 @@ struct RenderState {
     return self;
 }
 
+- (uint64_t)renderedFrames { return _state->renderedFrames.load(std::memory_order_relaxed); }
 - (AVAudioSourceNode *)source { return _source; }
 - (BOOL)permitsOutput { return _state->permitsOutput.load(std::memory_order_relaxed); }
 - (void)setPermitsOutput:(BOOL)enabled { _state->permitsOutput.store(enabled, std::memory_order_relaxed); }

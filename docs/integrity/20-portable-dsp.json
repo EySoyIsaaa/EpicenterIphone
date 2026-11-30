@@ -1,5 +1,5 @@
 {
-  "platform": "Windows C++17",
+  "host": "Windows C++17 and Swift 6.1.2",
   "classic": [
     {
       "rate": 44100,
@@ -13,7 +13,7 @@
       "output20to60Power": 0.0107716843,
       "gate": 0.627756655,
       "synthEnvelope": 0.109341241,
-      "peakCoreMicroseconds": 218,
+      "peakCoreMicroseconds": 241,
       "bypassDifferenceRMS": 0,
       "exactComparedToDirectCore": true
     },
@@ -29,7 +29,7 @@
       "output20to60Power": 0.0108665801,
       "gate": 0.627816617,
       "synthEnvelope": 0.111570954,
-      "peakCoreMicroseconds": 213,
+      "peakCoreMicroseconds": 252,
       "bypassDifferenceRMS": 0,
       "exactComparedToDirectCore": true
     },
@@ -45,7 +45,7 @@
       "output20to60Power": 0.0106296038,
       "gate": 0.627790391,
       "synthEnvelope": 0.11091166,
-      "peakCoreMicroseconds": 211,
+      "peakCoreMicroseconds": 247,
       "bypassDifferenceRMS": 0,
       "exactComparedToDirectCore": true
     },
@@ -61,29 +61,53 @@
       "output20to60Power": 0.00930109214,
       "gate": 0.627392411,
       "synthEnvelope": 0.111147568,
-      "peakCoreMicroseconds": 231,
+      "peakCoreMicroseconds": 212,
       "bypassDifferenceRMS": 0,
       "exactComparedToDirectCore": true
     }
   ],
   "headphones48kDirectCoreMatch": true,
-  "ipcFragmentedHeaderAndBoundsPassed": true,
-  "localDSPComparison": {
+  "zeroIntensityExactBothModes": {
+    "signals": [
+      "sine",
+      "impulse",
+      "noise",
+      "composite"
+    ],
+    "amplitudes": 3,
+    "bufferSizes": 6
+  },
+  "localDSPRegression": {
     "dev": {
       "sha256": "7120870571f8b050ec2a0dc96fd9fab08c7dbd7b0b2d0dea4ed128080a28dd64",
       "bytes": 4934400,
-      "wallSeconds": 0.571,
-      "cpuSeconds": 0.15625,
-      "peakWorkingSetBytes": 5013504,
+      "wallSeconds": 0.645,
+      "cpuSeconds": 0.171875,
+      "peakWorkingSetBytes": 5017600,
       "regression": "44100 0.048195386 0.134316251\n48000 0.048407471 0.134323537\n96000 0.048007098 0.134086862\n192000 0.048536200 0.136375487\n"
     },
     "original": {
       "sha256": "7120870571f8b050ec2a0dc96fd9fab08c7dbd7b0b2d0dea4ed128080a28dd64",
       "bytes": 4934400,
-      "wallSeconds": 0.575,
-      "cpuSeconds": 0.140625,
-      "peakWorkingSetBytes": 5025792,
+      "wallSeconds": 0.643,
+      "cpuSeconds": 0.171875,
+      "peakWorkingSetBytes": 5033984,
       "regression": "44100 0.048195386 0.134316251\n48000 0.048407471 0.134323537\n96000 0.048007098 0.134086862\n192000 0.048536200 0.136375487\n"
     }
-  }
+  },
+  "portableSwiftChecks": [
+    "preamp limits and persistence",
+    "legacy preset defaults",
+    "matching",
+    "playback time and lyrics sync",
+    "native queue"
+  ],
+  "lrclibProbe": {
+    "syntheticQuery": true,
+    "getStatus": 404,
+    "searchStatus": 200,
+    "searchType": "JSON array"
+  },
+  "xcodeBuild": "pending",
+  "physicalValidation": "pending for the unified build"
 }

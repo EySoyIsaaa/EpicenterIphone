@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Barra de reproducción sobre la barra de pestañas. Al tocarla abre el reproductor (Inicio).
 struct MiniPlayer: View {
-    @ObservedObject private var audio = FusionPlayback.shared
+    @ObservedObject private var audio = LocalPlayback.shared
     let onTap: () -> Void
 
     var body: some View {
@@ -16,7 +16,7 @@ struct MiniPlayer: View {
             }
             Spacer(minLength: 6)
             Button { audio.toggle() } label: {
-                Image(systemName: audio.active.playing ? "pause.fill" : "play.fill")
+                Image(systemName: audio.playing ? "pause.fill" : "play.fill")
                     .font(.title3).foregroundStyle(Theme.textPrimary)
             }
             Button { audio.skip(true) } label: {

@@ -1,7 +1,6 @@
 #pragma once
 
-#include "EpicenterDSPCore.hpp"
-#include "EpicenterHeadphonesCore.hpp"
+#include "RealtimeEpicenter.hpp"
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -36,19 +35,15 @@ public:
     void prepare(double sampleRate, int channels);
     void configure(bool enabled, float intensity);
     void configure(bool enabled, bool headphones, float intensity, float sweep, float width, float balance, float volume);
-    void render(float* left, float* right, size_t frames);
+    void render(float* left, float* right, size_t frames, bool applyCeiling = true, bool trackMetrics = true);
     PCMMeasurement snapshot();
 
 private:
     struct Frame { float inL, inR, outL, outR; };
     static constexpr size_t windowSize = 8192, queueSize = 32768;
-    epicenter::EpicenterDSPCore core_;
-    epicenter::HeadphonesBassCore headphones_;
-    bool lastHeadphones_ = false;
-    float lastHeadphonesIntensity_ = -1;
+    epicenter::RealtimeEpicenter core_;
     std::atomic<float> preLimitPeak_{0};
     int channels_ = 0;
-    std::atomic<uint64_t> configuration_{0};
     std::atomic<unsigned> rate_{0}, buffers_{0}, processed_{0};
     std::atomic<unsigned> frames_{0}, dropped_{0}, lastFrames_{0}, clipped_{0};
     std::atomic<unsigned> elapsed_{0}, peak_{0};

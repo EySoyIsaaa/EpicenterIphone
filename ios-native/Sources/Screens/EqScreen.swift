@@ -7,10 +7,10 @@ struct EqScreen: View {
     @ObservedObject private var loc = LocalizationStore.shared
 
     private static let range: ClosedRange<Double> = -8...8
-    private static let freqs: [Double] = [
-        20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
-        800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000,
-    ]
+    private static let freqs = EpicenterEqualizer.frequencies.map(Double.init)
+    @State private var bandPosition = 0.0
+    @State private var scrollSerial = 0
+    @State private var scrollTarget = 0.0
 
     var body: some View {
         NavigationView {
@@ -60,22 +60,37 @@ struct EqScreen: View {
                         .foregroundStyle(Theme.textMuted)
                         .padding(.horizontal)
 
-                        // Faders verticales (scroll horizontal).
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 14) {
-                                ForEach(0..<31, id: \.self) { i in
-                                    VerticalFader(
-                                        label: freqLabel(EqScreen.freqs[i]),
-                                        value: audio.eqBands[i],
-                                        range: EqScreen.range,
-                                        enabled: audio.eqEnabled
-                                    ) { audio.setEqBand(i, $0) }
-                                }
-                            }
-                            .padding(.horizontal)
-                            .padding(.vertical, 6)
+                        EQBandScroll(content: bandControls,
+                            command: scrollSerial > 0 ? .init(serial: scrollSerial, fraction: scrollTarget) : nil
+                        ) { position in
+                            if abs(position - bandPosition) > 0.001 { bandPosition = position }
                         }
+                        .frame(height: 226)
                         .opacity(audio.eqEnabled ? 1 : 0.5)
+                        EQScrollRail(position: bandPosition) { position in
+                            bandPosition = position
+                            scrollTarget = position
+                            scrollSerial += 1
+                        }.padding(.horizontal)
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("Preamp").font(.headline)
+                                Spacer()
+                                Text(String(format: "%+.1f dB", audio.dsp.preamp)).monospacedDigit()
+                            }
+                            Slider(value: Binding(get: { audio.dsp.preamp }, set: audio.setPreamp),
+                                   in: -12...12, step: 0.1).accessibilityLabel("Preamp")
+                            HStack {
+                                Button(L("Restablecer Preamp", "Reset Preamp")) { audio.setPreamp(0) }
+                                Spacer()
+                                Menu(L("Presets", "Presets")) {
+                                    ForEach(EQPreset.all, id: \.name) { preset in
+                                        Button(preset.name) { audio.selectPreset(preset) }
+                                    }
+                                }
+                            }.font(.subheadline)
+                        }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 14)).padding(.horizontal)
 
                         Button(L("Restablecer", "Reset")) { audio.resetEq() }
                             .foregroundStyle(Theme.textSecondary)
@@ -89,6 +104,17 @@ struct EqScreen: View {
             .navigationTitle(L("Ecualizador", "Equalizer"))
         }
         .navigationViewStyle(.stack)
+    }
+
+    private var bandControls: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ForEach(Self.freqs.indices, id: \.self) { i in
+                VerticalFader(label: freqLabel(Self.freqs[i]), value: audio.eqBands[i],
+                              range: Self.range, enabled: audio.eqEnabled) { audio.setEqBand(i, $0) }
+            }
+        }
+        .padding(.horizontal)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var autoEqBanner: some View {

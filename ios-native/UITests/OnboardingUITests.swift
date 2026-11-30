@@ -1,20 +1,28 @@
 import XCTest
 
 final class OnboardingUITests: XCTestCase {
-    func testEntireRedButtonAdvancesAndClosesTutorial() {
+    func testVersion20TutorialAppearsOnce() {
         let app = XCUIApplication()
-        app.launchArguments = ["-hasOnboarded", "NO"]
+        app.launchArguments = ["-epicenter.tour.20.seen", "NO"]
         app.launch()
-        let button = app.buttons["onboarding-primary"]
+        let button = app.buttons["epicenter.tour.primary"]
         XCTAssertTrue(button.waitForExistence(timeout: 15))
-        // Tap the red area far from the text: previously only the text was hit-testable.
         for _ in 0..<3 {
             XCTAssertTrue(button.isHittable)
-            button.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.5)).tap()
+            button.tap()
         }
-        let epicenterTab = app.tabBars.buttons["Epicenter"]
+        let epicenterTab = app.buttons["tab.epicenter"]
         let entered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: epicenterTab)
         XCTAssertEqual(XCTWaiter.wait(for: [entered], timeout: 8), .completed)
         XCTAssertFalse(button.exists)
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(epicenterTab.waitForExistence(timeout: 15))
+        XCTAssertFalse(button.exists)
+        #if targetEnvironment(simulator)
+        app.buttons["tab.live"].tap()
+        XCTAssertTrue(app.staticTexts["epicenter.live.unavailable"].exists)
+        #endif
     }
 }

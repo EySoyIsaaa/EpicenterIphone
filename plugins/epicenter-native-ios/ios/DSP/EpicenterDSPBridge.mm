@@ -1,61 +1,52 @@
 #import "EpicenterDSPBridge.h"
 #import "EpicenterDSPCore.hpp"
-#import "EpicenterHeadphonesCore.hpp"
+#import "RealtimeEpicenter.hpp"
 
 @implementation EpicenterDSPBridge {
-    epicenter::EpicenterDSPCore _core;              // classic (car audio / subwoofer)
-    epicenter::HeadphonesBassCore _headphones;      // headphones & small speakers
-    BOOL _headphonesMode;
-    BOOL _enabled;
+    epicenter::RealtimeEpicenter _processor;
+    epicenter::PlaybackDSPParameters _parameters;
+    epicenter::EpicenterDSPCore _calibration;
 }
 
 - (void)prepareWithSampleRate:(double)sampleRate channelCount:(NSInteger)channelCount maxFrames:(NSInteger)maxFrames {
-    _core.prepare(sampleRate, (int)channelCount, (std::size_t)MAX(128, maxFrames));
-    _headphones.prepare(sampleRate, (int)channelCount);
+    _processor.prepare(sampleRate, (int)channelCount, (std::size_t)MAX(128, maxFrames));
+    _processor.configure(_parameters);
 }
 
 - (void)reset {
-    _core.reset();
-    _headphones.reset();
+    _processor.requestReset();
 }
 
 - (void)setEnabled:(BOOL)enabled {
-    _enabled = enabled;
-    _core.setEnabled(enabled);
+    _parameters.enabled = enabled;
+    _processor.configure(_parameters);
 }
 
 - (void)setHeadphonesMode:(BOOL)enabled {
-    if (_headphonesMode == enabled) { return; }
-    _headphonesMode = enabled;
-    // Clear state of both engines so switching modes never carries over stale filter/phase data.
-    _core.reset();
-    _headphones.reset();
+    _parameters.headphones = enabled;
+    _processor.configure(_parameters);
 }
 
 - (void)setIntensity:(float)intensity sweepFreq:(float)sweepFreq width:(float)width balance:(float)balance volume:(float)volume {
-    _core.setParameters(intensity, sweepFreq, width, balance, volume);
-    _headphones.setIntensity(intensity);   // headphones engine is driven by Intensity only
+    _parameters.intensity = std::clamp(intensity, 0.0f, 100.0f);
+    _parameters.sweep = std::clamp(sweepFreq, 27.0f, 63.0f);
+    _parameters.width = std::clamp(width, 0.0f, 100.0f);
+    _parameters.balance = std::clamp(balance, 0.0f, 100.0f);
+    _parameters.volume = std::clamp(volume, 0.0f, 100.0f);
+    _processor.configure(_parameters);
 }
 
 - (void)processLeft:(float *)left right:(nullable float *)right frameCount:(NSInteger)frameCount {
-    if (left == nil || frameCount <= 0) { return; }
-    float *channels[2] = { left, right != nil ? right : left };
-    const int channelCount = right != nil ? 2 : 1;
-    if (_headphonesMode) {
-        // Classic core is bypassed entirely in headphones mode.
-        if (_enabled) { _headphones.process(channels, channelCount, (std::size_t)frameCount); }
-        return;
-    }
-    _core.process(channels, channelCount, (std::size_t)frameCount);
+    if (frameCount > 0) _processor.render(left, right, (std::size_t)frameCount);
 }
 
 - (NSDictionary<NSString *, id> *)stateDictionary {
-    const auto params = _core.parameters();
+    const auto params = _parameters;
     return @{
         @"enabled": @(params.enabled),
-        @"mode": _headphonesMode ? @"headphones" : @"car",
+        @"mode": params.headphones ? @"headphones" : @"car",
         @"intensity": @(params.intensity),
-        @"sweepFreq": @(params.sweepFreq),
+        @"sweepFreq": @(params.sweep),
         @"width": @(params.width),
         @"balance": @(params.balance),
         @"volume": @(params.volume)
@@ -63,7 +54,7 @@
 }
 
 - (NSDictionary<NSString *, id> *)calibrationDictionary {
-    const auto calibration = _core.calibration();
+    const auto calibration = _calibration.calibration();
     return @{
         @"subDepth": @(calibration.subDepth),
         @"deepExtensionAmount": @(calibration.deepExtensionAmount),

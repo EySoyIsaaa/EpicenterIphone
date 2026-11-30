@@ -14,6 +14,18 @@ final class Navigation24Tests: XCTestCase {
             XCTAssertTrue(app.frame.contains(tab.frame))
             tab.tap()
             XCTAssertTrue(tab.isSelected)
+            if name == "inicio" {
+                let lyrics = app.buttons["fusion.lyrics.toggle"]
+                if !lyrics.isHittable || lyrics.frame.maxY > tab.frame.minY {
+                    app.scrollViews.firstMatch.swipeUp()
+                }
+                XCTAssertTrue(lyrics.isHittable)
+                XCTAssertLessThan(lyrics.frame.maxY, tab.frame.minY)
+                lyrics.tap()
+                let close = app.buttons["lyrics.close"]
+                XCTAssertTrue(close.waitForExistence(timeout: 8))
+                close.tap()
+            }
             let capture = XCTAttachment(screenshot: app.screenshot())
             capture.name = name
             capture.lifetime = .keepAlways

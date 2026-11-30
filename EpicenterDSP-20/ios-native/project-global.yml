@@ -16,7 +16,7 @@ targets:
         codeSign: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev.globalhost
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player
         INFOPLIST_FILE: Global/Host/Info.plist
         CODE_SIGN_ENTITLEMENTS: Global/Host/Host.entitlements
         SUPPORTED_PLATFORMS: iphoneos
@@ -44,7 +44,7 @@ targets:
       - sdk: ExtensionFoundation.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev.globalhost.route
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.route
         PRODUCT_NAME: EpicenterDSPGlobalExtension
         INFOPLIST_FILE: Global/Extension/Info.plist
         CODE_SIGN_ENTITLEMENTS: Global/Extension/Extension.entitlements

@@ -6,7 +6,7 @@ targets:
   EpicenterDSP:
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player
+        PRODUCT_BUNDLE_IDENTIFIER: "${EPICENTER_CONTROL_BUNDLE}"
         INFOPLIST_FILE: Global/Host/Info.plist
         SDKROOT: "${EPICENTER_DEVICE_SDK}"
         SWIFT_EXEC: "${EPICENTER_SWIFTC}"

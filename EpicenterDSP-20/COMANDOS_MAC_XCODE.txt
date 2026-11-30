@@ -1,6 +1,8 @@
-Desde un clon de EpicenterIphone en main
+Build 25 de investigación, desde un clon de EpicenterIphone
 
-git pull --ff-only origin main
+git fetch origin
+git switch codex/build-25
+git pull --ff-only origin codex/build-25
 brew install xcodegen
 bash EpicenterDSP-20/ABRIR_APP_NATIVA.command --global
 
@@ -12,4 +14,6 @@ bash EpicenterDSP-20/scripts/global-device.sh --install
 
 Si Xcode solicita el equipo, selecciona el mismo equipo en los dos targets o define EPICENTER_TEAM con su identificador antes de ejecutar el script. Para elegir entre varios teléfonos, añade el ID mostrado por xcrun devicectl list devices después de --install. Desbloquea el iPhone antes de abrir la app.
 
-El esquema es EpicenterDSP-20 en ambos proyectos. Con Overtime abre el proyecto con sufijo -Global-Intel. Con Xcode oficial abre el de sufijo -Global. El script registra la configuración y la firma en EpicenterDSP-20/.dev-build/build24.*.
+El esquema es EpicenterDSP-20 en ambos proyectos. Con Overtime abre el proyecto con sufijo -Global-Intel. Con Xcode oficial abre el de sufijo -Global. El script registra la configuración y la firma en EpicenterDSP-20/.dev-build/build25.*.
+
+Variantes, prueba del prototipo y lectura de mediciones en docs/BUILD25.md.

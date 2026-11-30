@@ -41,6 +41,12 @@ jobs:
             if [[ -z $(find "$app" -name '*.appex' -print -quit) ]]; then echo "$app"; fi
           done)
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$control/Info.plist")" = com.epicenterdsp.player
+          export EPICENTER_CONTROL_BUNDLE=com.epicenterdsp.player.fusiondev.globalhost
+          export EPICENTER_DEVICE_SDK=iphoneos$(xcrun --sdk iphoneos --show-sdk-version)
+          export EPICENTER_SWIFTC=$(xcrun --find swiftc)
+          xcodegen generate --spec project-reference-control.yml
+          xcodebuild -project EpicenterDSP-Reference-Control.xcodeproj -target EpicenterDSP -configuration Debug -showBuildSettings -json > "$RUNNER_TEMP/parked-reference.json"
+          python3 -c 'import json, os, sys; assert json.load(open(sys.argv[1]))[0]["buildSettings"]["PRODUCT_BUNDLE_IDENTIFIER"] == os.environ["EPICENTER_CONTROL_BUNDLE"]' "$RUNNER_TEMP/parked-reference.json"
       - name: Compile the pinned standalone reference
         run: bash EpicenterDSP-20/scripts/global-device.sh --build-reference
       - name: Run PCM regressions against the pinned standalone source

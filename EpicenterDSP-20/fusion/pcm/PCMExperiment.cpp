@@ -73,6 +73,7 @@ void PCMExperiment::render(float* left, float* right, size_t frames, bool applyC
         gate_.store(core_.gateEnvelope(), std::memory_order_relaxed);
         synth_.store(core_.synthEnvelope(), std::memory_order_relaxed);
         processed_.fetch_add(1, std::memory_order_relaxed);
+        processedFrames_.fetch_add(frames, std::memory_order_relaxed);
     }
     unsigned clipped = 0;
     float peakSample = 0;
@@ -109,6 +110,7 @@ PCMMeasurement PCMExperiment::snapshot() {
     result.sampleRate = rate_.load();
     result.buffers = buffers_.load();
     result.processed = processed_.load();
+    result.processedFrames = processedFrames_.load();
     result.frames = frames_.load();
     result.droppedFrames = dropped_.load();
     result.lastFrames = lastFrames_.load();

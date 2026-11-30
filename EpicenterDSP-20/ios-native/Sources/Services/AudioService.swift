@@ -82,12 +82,16 @@ final class AudioService: ObservableObject {
     /// donde soporte comandos de feedback (CarPlay/Apple Watch seguro; Lock Screen/Control
     /// Center según versión). Se sincroniza con Favoritos.
     private var likeCommandTarget: Any?
+    #if DEBUG
+    var hasLocalFeedbackTarget: Bool { likeCommandTarget != nil }
+    #endif
 
     func setLocalFeedbackEnabled(_ enabled: Bool) {
         guard RoutingExperiment.active.usesLocalMedia else { return }
         let command = MPRemoteCommandCenter.shared().likeCommand
         if let target = likeCommandTarget {
             command.removeTarget(target)
+            command.isEnabled = false
             likeCommandTarget = nil
         }
         if enabled { configureLikeCommand() }
@@ -110,7 +114,8 @@ final class AudioService: ObservableObject {
 
     /// Refleja en el sistema si la canción actual es favorita (corazón lleno / vacío).
     func updateLikeCommandState() {
-        guard RoutingExperiment.active.usesLocalMedia else { return }
+        // Playback events already enqueued on the main queue can arrive after Local hands off.
+        guard likeCommandTarget != nil else { return }
         let isFav = currentTrackId.map { LibraryStore.shared.isFavorite($0) } ?? false
         MPRemoteCommandCenter.shared().likeCommand.isActive = isFav
     }

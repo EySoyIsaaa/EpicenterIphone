@@ -211,6 +211,7 @@ static os_log_t MDPLinkLog(void) {
     _Atomic uint64_t _peerEpoch;
     BOOL _routeAdmission; // Only the receiver queue mutates admission and the discard watermark.
     _Atomic uint64_t _discardBefore, _routeDiscardedFrames;
+    _Atomic uint64_t _nonzeroPackets;
     _Atomic float _packetRMS, _packetPeak;
     uint64_t _renderEpoch;
     BOOL _primed;
@@ -245,6 +246,7 @@ static os_log_t MDPLinkLog(void) {
 - (uint64_t)protocolErrors { return _protocolErrors; }
 - (uint64_t)invalidSamples { return _badSamples; }
 
+- (uint64_t)nonzeroPackets { return _nonzeroPackets; }
 - (float)packetRMS { return _packetRMS; }
 - (float)packetPeak { return _packetPeak; }
 - (uint64_t)routeDiscardedFrames { return _routeDiscardedFrames; }
@@ -306,6 +308,7 @@ static os_log_t MDPLinkLog(void) {
     _lastPacketMilliseconds = 0;
     _routeAdmission = NO;
     _discardBefore = _w;
+    _nonzeroPackets = 0;
     _packetPeak = _packetRMS = 0;
     _routeDiscardedFrames = 0;
     _receivedFrames = _receivedBuffers = _underruns = _overruns = _protocolErrors = _badSamples = 0;
@@ -358,6 +361,7 @@ static os_log_t MDPLinkLog(void) {
     #if DEBUG
     _packetRMS = (float)sqrt(squares / count);
     _packetPeak = peak;
+    if (peak > 0) _nonzeroPackets++;
     #endif
     atomic_store_explicit(&_w, w + accepted, memory_order_release);
 

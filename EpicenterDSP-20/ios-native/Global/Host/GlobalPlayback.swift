@@ -494,7 +494,7 @@ final class GlobalPlayback: ObservableObject {
         values["sessionStage"] = sessionStage
         values["sessionActivation"] = sessionActivation
         if processor == nil {
-            for metric in ["inputRMS", "outputRMS", "inputPeak", "outputPeak", "buffers", "processed"] {
+            for metric in ["inputRMS", "outputRMS", "inputPeak", "outputPeak", "buffers", "processed", "processedFrames"] {
                 values[metric] = "—"
             }
         }
@@ -505,6 +505,7 @@ final class GlobalPlayback: ObservableObject {
         values["localObjectsCreated"] = LocalAudioLifecycle.shared.snapshot
         values["routeSharingPolicy"] = AVAudioSession.sharedInstance().routeSharingPolicy.rawValue
         values["sessionCalls"] = sessionOps.history
+        values["nonzeroPacketsBeforeGate"] = link.nonzeroPackets
         values["packetRMSBeforeGate"] = link.packetRMS
         values["packetPeakBeforeGate"] = link.packetPeak
         values["routeDiscardedFrames"] = link.routeDiscardedFrames
@@ -513,7 +514,7 @@ final class GlobalPlayback: ObservableObject {
             values["localMedia"] = "not initialized; observers=\(probeObservers != nil)"
         } else {
             values["local"] = NativePlaybackController.shared.localTransportDescription
-            values["localMedia"] = NativePlaybackController.shared.mediaDescription
+            values["localMedia"] = NativePlaybackController.shared.mediaDescription + " likeTarget=\(AudioService.shared.hasLocalFeedbackTarget)"
         }
         values["lastPhysical"] = lastPhysicalRoute
         values["status"] = status

@@ -35,7 +35,7 @@ int main() {
             assert(l == expectedL && r == expectedR);
             if ((batch + 1) % 8 == 0) wet = probe->snapshot();
         }
-        assert(wet.spectrumReady && wet.processed == 48 && wet.buffers == 48);
+        assert(wet.spectrumReady && wet.processed == 48 && wet.processedFrames == 48 * block && wet.buffers == 48);
         assert(wet.inputRMS > 0.1 && wet.differenceRMS > 0.001);
         assert(wet.effectActive && wet.synthEnvelope > 0 && wet.gateEnvelope > 0);
         assert(wet.inputBassPower > 0 && wet.outputBassPower > 0);
@@ -92,7 +92,7 @@ int main() {
         assert(left == wantLeft && right == wantRight);
     }
     auto head = headphones->snapshot();
-    assert(head.processed == 12 && head.effectActive && head.differenceRMS > 0);
+    assert(head.processed == 12 && head.processedFrames == 12 * block && head.effectActive && head.differenceRMS > 0);
     assert(head.inputPeak > 0 && head.outputPeak > 0 && head.outputPeak <= 1);
     headphones->configure(false, true, 65, 31, 20, 60, 0);
     left.fill(.25f);

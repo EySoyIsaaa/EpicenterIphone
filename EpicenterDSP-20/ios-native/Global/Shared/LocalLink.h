@@ -29,6 +29,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint64_t invalidSamples;
 @property (nonatomic, readonly) uint32_t bufferedFrames;
 @property (nonatomic, readonly) uint64_t routeDiscardedFrames;
+@property (nonatomic, readonly) uint64_t nonzeroPackets;
 @property (nonatomic, readonly) float packetRMS;
 @property (nonatomic, readonly) float packetPeak;
 - (void)setRouteAdmission:(BOOL)allowed;

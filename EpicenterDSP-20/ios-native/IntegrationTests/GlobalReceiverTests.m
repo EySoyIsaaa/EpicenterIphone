@@ -24,6 +24,7 @@
         [self waitUntil:^BOOL{ return rx.receivedFrames == 1024; }];
         XCTAssertEqualWithAccuracy(rx.packetRMS, 0.5, 0.00001);
         XCTAssertEqualWithAccuracy(rx.packetPeak, 0.5, 0.00001);
+        XCTAssertEqual(rx.nonzeroPackets, 1u);
         XCTAssertEqual(rx.routeDiscardedFrames, 1024u);
         XCTAssertEqual(rx.bufferedFrames, 0u);
         [rx setRouteAdmission:YES];

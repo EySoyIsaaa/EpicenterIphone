@@ -17,6 +17,7 @@ struct SpectrumBand {
 
 struct PCMMeasurement {
     unsigned buffers = 0, processed = 0, frames = 0, droppedFrames = 0;
+    uint64_t processedFrames = 0;
     unsigned lastFrames = 0, clippedSamples = 0;
     double inputPeak = 0, outputPeak = 0, preLimitPeak = 0;
     double sampleRate = 0, inputRMS = 0, outputRMS = 0, differenceRMS = 0;
@@ -45,6 +46,7 @@ private:
     std::atomic<float> preLimitPeak_{0};
     int channels_ = 0;
     std::atomic<unsigned> rate_{0}, buffers_{0}, processed_{0};
+    std::atomic<uint64_t> processedFrames_{0};
     std::atomic<unsigned> frames_{0}, dropped_{0}, lastFrames_{0}, clipped_{0};
     std::atomic<unsigned> elapsed_{0}, peak_{0};
     std::atomic<float> gate_{0}, synth_{0};

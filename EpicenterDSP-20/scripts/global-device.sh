@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../ios-native"
 mode=${1:---install}
-case "$mode" in --open|--install|--build|--reference-control|--build-control|--install-reference|--build-reference) ;; *) echo "Uso: $0 [--open|--build|--install|--reference-control|--build-control] [ID del iPhone]" >&2; exit 2 ;; esac
+case "$mode" in --open|--install|--build|--reference-control|--build-control|--install-reference|--build-reference|--park-reference) ;; *) echo "Uso: $0 [--open|--build|--install|--reference-control|--build-control|--install-reference|--build-reference|--park-reference] [ID del iPhone]" >&2; exit 2 ;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 [[ -d "$DEVELOPER_DIR/Contents/Developer" ]] && DEVELOPER_DIR="$DEVELOPER_DIR/Contents/Developer"
 xcodebuild -version
@@ -69,7 +69,12 @@ case "$mode" in
         bundle=com.epicenterdsp.player.fusiondev.globalhost
         build=22
         ;;
-    --reference-control|--build-control) spec=project-reference-control.yml; project=EpicenterDSP-Reference-Control ;;
+    --reference-control|--build-control|--park-reference)
+        spec=project-reference-control.yml
+        project=EpicenterDSP-Reference-Control
+        if [[ "$mode" == --park-reference ]]; then bundle=com.epicenterdsp.player.fusiondev.globalhost; fi
+        export EPICENTER_CONTROL_BUNDLE="$bundle"
+        ;;
 esac
 xcodegen generate --spec "$spec"
 if [[ "$mode" == --open ]]; then
@@ -93,9 +98,9 @@ if [[ "$mode" == --build || "$mode" == --build-control || "$mode" == --build-ref
 fi
 xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=YES -allowProvisioningUpdates build 2>&1 | tee "$run/build.log"
 app="$run/DerivedData/Build/Products/Debug-iphoneos/$product"
-if [[ "$mode" == --reference-control ]]; then
+if [[ "$mode" == --reference-control || "$mode" == --park-reference ]]; then
     codesign --verify --strict "$app"
-    [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist") == com.epicenterdsp.player &&
+    [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist") == "$bundle" &&
        $(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist") == 25 &&
        -z $(find "$app" -name '*.appex' -print -quit) ]] || { echo "Paquete de aislamiento incorrecto" >&2; exit 1; }
 else
@@ -141,4 +146,5 @@ PY
 fi
 echo "Desbloquea el iPhone para instalar y abrir EpicenterDSP."
 xcrun devicectl device install app --device "$device" "$app"
+if [[ "$mode" == --reference-control || "$mode" == --park-reference ]]; then exit 0; fi
 xcrun devicectl device process launch --device "$device" "$bundle"

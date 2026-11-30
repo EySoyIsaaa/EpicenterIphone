@@ -97,7 +97,7 @@ struct RenderState {
         [bands addObject:@[@(band.lowHz), @(band.highHz), @(band.inputPower), @(band.outputPower)]];
     const double ceilingReduction = m.preLimitPeak > 1 ? 20 * std::log10(m.preLimitPeak) : 0;
     return @{
-        @"buffers": @(m.buffers), @"frames": @(m.frames), @"processed": @(m.processed), @"active": @(m.effectActive),
+        @"buffers": @(m.buffers), @"frames": @(m.frames), @"processed": @(m.processed), @"processedFrames": @(m.processedFrames), @"active": @(m.effectActive),
         @"inputRMS": @(m.inputRMS), @"outputRMS": @(m.outputRMS), @"differenceRMS": @(m.differenceRMS),
         @"inputPeak": @(m.inputPeak), @"outputPeak": @(m.outputPeak), @"ceilingReduction": @(ceilingReduction),
         @"inputBass": @(m.inputBassPower), @"outputBass": @(m.outputBassPower), @"clipped": @(m.clippedSamples),

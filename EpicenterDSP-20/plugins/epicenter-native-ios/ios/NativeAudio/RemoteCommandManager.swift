@@ -84,6 +84,7 @@ final class RemoteCommandManager {
     func detach() {
         for (cmd,token) in tokens { cmd.removeTarget(token) }
         tokens.removeAll()
+        handlers = nil
         isRegistered = false
     }
     private func nextRemoteRequestId(prefix: String) -> String {

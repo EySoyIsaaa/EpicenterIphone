@@ -50,6 +50,11 @@ final class NativeAudioSessionManager: NSObject {
         }
     }
 
+    // The shared AVAudioSession stays active during the serialized handoff to Global.
+    func relinquishPlaybackOwnership() {
+        isActive = false
+    }
+
     func configureForFuturePlayback() -> [String: Any] {
         do {
             try configureForPlayback()

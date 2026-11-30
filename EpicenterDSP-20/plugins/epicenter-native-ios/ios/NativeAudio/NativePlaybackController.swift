@@ -53,7 +53,7 @@ final class NativePlaybackController {
     }
 
     private var sourceSuspended = false
-    func setSourceSuspended(_ suspended: Bool, releaseSession: Bool = false) {
+    func setSourceSuspended(_ suspended: Bool, handoffToGlobal: Bool = false) {
         queue.sync {
             guard suspended != sourceSuspended else { return }
             sourceSuspended = suspended
@@ -63,9 +63,9 @@ final class NativePlaybackController {
                 wasPlayingBeforeInterruption = false
                 emit("playbackStateChanged", engine.playbackState(queue:queueManager.dictionary))
                 remoteCommandManager.detach()
-                if releaseSession {
+                if handoffToGlobal {
                     nowPlayingManager.clear()
-                    sessionManager.deactivateIfPossible()
+                    sessionManager.relinquishPlaybackOwnership()
                 }
             } else { configureRemoteCommands() }
         }
@@ -268,6 +268,7 @@ final class NativePlaybackController {
 
     func stop() -> [String: Any] {
         queue.sync {
+            guard !sourceSuspended else { return ["status":"ignored"] }
             engine.stop(clearTrack: false)
             sessionManager.deactivateIfPossible(keepActiveForQueue: queueManager.currentTrackId != nil)
             stopProgressTimer()
@@ -295,6 +296,12 @@ final class NativePlaybackController {
             return performManualTransition(direction: .previous, source: source, requestId: requestId)
         }
     }
+
+    #if DEBUG
+    var localTransportDescription: String {
+        queue.sync { "suspended=\(sourceSuspended) playing=\(engine.isCurrentlyPlaying) running=\(engine.graphRunning)" }
+    }
+    #endif
 
     func transportPosition() -> Double { queue.sync {engine.currentTimeSeconds()} }
 

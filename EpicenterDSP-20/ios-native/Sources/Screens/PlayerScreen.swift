@@ -141,7 +141,7 @@ struct PlayerScreen: View {
             } label: {
                 Image(systemName: lyrics.status == L("Buscando letras…", "Looking for lyrics…") ? "ellipsis.bubble" : "quote.bubble")
                     .font(.title2).foregroundStyle(Theme.textMuted.opacity(lyrics.document == nil ? 0.65 : 1))
-            }.accessibilityLabel("Letras").accessibilityIdentifier("fusion.lyrics.toggle")
+            }.accessibilityLabel(L("Letras", "Lyrics")).accessibilityIdentifier("fusion.lyrics.toggle")
             #if DEBUG && targetEnvironment(simulator)
                 .accessibilityValue(FusionSimulatorFixture.observation() ?? "")
             #endif

@@ -18,6 +18,8 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MDPLinkReceiver : NSObject
 @property (class, readonly) MDPLinkReceiver *shared;
 @property (nonatomic, readonly) BOOL listening;
+@property (nonatomic, readonly) int lastListenErrno;
+@property (nonatomic, readonly) uint64_t lastPacketMilliseconds;
 @property (nonatomic, readonly) BOOL hasPeer;
 @property (nonatomic, readonly) uint64_t receivedFrames;
 @property (nonatomic, readonly) uint64_t receivedBuffers;

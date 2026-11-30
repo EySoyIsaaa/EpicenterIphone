@@ -40,7 +40,7 @@ struct SettingsScreen: View {
                             }
                     }
                     #if DEBUG
-                    NavigationLink("Diagnóstico") { FusionLab() }
+                    NavigationLink(L("Diagnóstico", "Diagnostics")) { FusionLab() }
                     #endif
                     Section {
                         Picker(L("Tema", "Theme"), selection: $theme.mode) {

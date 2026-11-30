@@ -1,0 +1,59 @@
+include:
+  - path: project.yml
+
+name: EpicenterDSP-20-Global
+
+targets:
+  EpicenterDSP:
+    sources:
+      - path: Global/Host/GlobalAudio.mm
+      - path: Global/Host/GlobalAudio.h
+      - path: Global/Host/GlobalPlayback.swift
+      - path: Global/Shared
+    dependencies:
+      - target: EpicenterDSPGlobalExtension
+        embed: true
+        codeSign: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev.globalhost
+        INFOPLIST_FILE: Global/Host/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Global/Host/Host.entitlements
+        SUPPORTED_PLATFORMS: iphoneos
+        SWIFT_OBJC_BRIDGING_HEADER: Global/Host/Bridging.h
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG FUSION_GLOBAL EPICENTER_LRCLIB"
+        Release:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FUSION_GLOBAL"
+
+  EpicenterDSPGlobalExtension:
+    type: extensionkit-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: Global/Extension
+        excludes: ["*.plist", "*.entitlements"]
+      - path: Global/Shared
+    dependencies:
+      - sdk: MediaDevice.framework
+      - sdk: CoreAudio.framework
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: Network.framework
+      - sdk: ExtensionFoundation.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player.fusiondev.globalhost.route
+        PRODUCT_NAME: EpicenterDSPGlobalExtension
+        INFOPLIST_FILE: Global/Extension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Global/Extension/Extension.entitlements
+        SWIFT_OBJC_BRIDGING_HEADER: Global/Extension/Bridging.h
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTED_PLATFORMS: iphoneos
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+        CLANG_ENABLE_OBJC_ARC: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES

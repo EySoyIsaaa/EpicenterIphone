@@ -1,0 +1,18 @@
+# XcodeGen, Xcode and local test output
+*.xcodeproj/
+DerivedData/
+.dev-build/
+build/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# Local signing and secrets
+.env
+.env.*
+*.p8
+*.p12
+*.pem
+*.mobileprovision
+*.cer
+*.ipa

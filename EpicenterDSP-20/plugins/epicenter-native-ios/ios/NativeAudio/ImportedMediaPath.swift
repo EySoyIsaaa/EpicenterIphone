@@ -11,6 +11,10 @@ enum ImportedMediaPath {
               let marker = path.range(of: "/Documents/AudioLibrary/", options: .backwards),
               !FileManager.default.fileExists(atPath: path) else { return stored }
 
+        let oldContainer = URL(fileURLWithPath: String(path[..<marker.lowerBound]))
+        guard UUID(uuidString: oldContainer.lastPathComponent) != nil,
+              oldContainer.deletingLastPathComponent().path.hasSuffix("/Containers/Data/Application") else { return stored }
+
         let suffix = path[marker.upperBound...]
         let parts = suffix.split(separator: "/", omittingEmptySubsequences: false)
         guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return stored }

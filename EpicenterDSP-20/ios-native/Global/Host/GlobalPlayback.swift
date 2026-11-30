@@ -29,6 +29,7 @@ final class GlobalPlayback: ObservableObject {
     private var triedSpeakerRecovery = false
     private var blockReason = ""
     private var sessionStage = "idle"
+    private var sessionActivation = "not requested"
     private var lastFailure = ""
     private var routeEvents: [String] = []
 
@@ -78,6 +79,7 @@ final class GlobalPlayback: ObservableObject {
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             if type == .began {
+                self.sessionActivation = "interrupted"
                 self.record("interruption began")
                 self.interrupted = true
                 self.outputActive = false
@@ -97,6 +99,7 @@ final class GlobalPlayback: ObservableObject {
             self.stopEngine()
             self.interrupted = false
             self.interruptionNeedsResume = false
+            self.sessionActivation = "media services reset"
             self.record("mediaServicesWereReset")
         }
     }
@@ -235,15 +238,20 @@ final class GlobalPlayback: ObservableObject {
         sessionStage = "setCategory"
         try session.setCategory(.playAndRecord, mode: .default,
             options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
-        try? session.setPreferredSampleRate(48000)
-        try? session.setPreferredIOBufferDuration(0.005)
+        sessionStage = "setPreferredSampleRate"
+        do { try session.setPreferredSampleRate(48000) } catch { rememberFailure(error) }
+        sessionStage = "setPreferredIOBufferDuration"
+        do { try session.setPreferredIOBufferDuration(0.005) } catch { rememberFailure(error) }
         sessionStage = "setActive"
         try session.setActive(true)
+        sessionActivation = "setActive(true) succeeded"
         sessionStage = "active"
         if let builtin = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
-            try? session.setPreferredInput(builtin)
+            sessionStage = "setPreferredInput"
+            do { try session.setPreferredInput(builtin) } catch { rememberFailure(error) }
         }
 
+        sessionStage = "prepare audio graph"
         let graph = AVAudioEngine()
         let source = GlobalAudio()
         let effects = EpicenterEffectsGraph()
@@ -288,6 +296,7 @@ final class GlobalPlayback: ObservableObject {
     private func holdTransport() {
         guard !ownsTransport else { return }
         ownsTransport = true
+        record("Local → Global")
         AudioService.shared.setLocalFeedbackEnabled(false)
         NativePlaybackController.shared.setSourceSuspended(true, handoffToGlobal: true)
     }
@@ -295,8 +304,11 @@ final class GlobalPlayback: ObservableObject {
     private func releaseTransport() {
         guard ownsTransport else { return }
         ownsTransport = false
+        record("Global → Local")
+        sessionStage = "deactivate"
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            sessionActivation = "setActive(false) succeeded"
             sessionStage = "released"
         } catch { rememberFailure(error) }
         triedSpeakerRecovery = false
@@ -368,6 +380,12 @@ final class GlobalPlayback: ObservableObject {
         values["wireChannels"] = 2
         values["transportFormat"] = "48000 Hz · stereo Float32"
         values["sessionStage"] = sessionStage
+        values["sessionActivation"] = sessionActivation
+        if processor == nil {
+            for metric in ["inputRMS", "outputRMS", "inputPeak", "outputPeak", "buffers", "processed"] {
+                values[metric] = "—"
+            }
+        }
         values["interrupted"] = interrupted
         values["transportOwner"] = ownsTransport ? "Global" : "Local"
         values["engineRunning"] = engine?.isRunning == true

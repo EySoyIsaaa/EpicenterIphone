@@ -15,9 +15,10 @@ final class LibraryStore: ObservableObject {
     private let favKey = "epicenter.favorites.v1"
     private let playlistsKey = "epicenter.playlists.v1"
     private let recentKey = "epicenter.recentlyPlayed.v1"
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
-    private init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         if let ids = defaults.array(forKey: favKey) as? [String] {
             favoriteIds = Set(ids)
         }

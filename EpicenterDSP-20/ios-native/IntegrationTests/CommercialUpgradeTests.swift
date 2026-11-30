@@ -15,6 +15,24 @@ final class CommercialUpgradeTests: XCTestCase {
         XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([(.airPlay, "EpicenterDSP Global", "unknown")]))
     }
 
+    func testCommercialFavoritesPlaylistsAndHistoryKeepTrackIDs() throws {
+        let suite = "build24.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(["track-a"], forKey: "epicenter.favorites.v1")
+        defaults.set(["track-b", "track-a"], forKey: "epicenter.recentlyPlayed.v1")
+        let playlist = #"[{"id":"set-1","trackIds":["track-a","track-b"],"name":"Mi lista","createdAt":1234}]"#
+        defaults.set(Data(playlist.utf8), forKey: "epicenter.playlists.v1")
+        let library = LibraryStore(defaults: defaults)
+        XCTAssertTrue(library.isFavorite("track-a"))
+        XCTAssertEqual(library.recentlyPlayedIds, ["track-b", "track-a"])
+        XCTAssertEqual(library.playlist("set-1")?.trackIds, ["track-a", "track-b"])
+        library.renamePlaylist("set-1", to: "Lista 20")
+        let reopened = LibraryStore(defaults: defaults)
+        XCTAssertEqual(reopened.playlist("set-1")?.name, "Lista 20")
+        XCTAssertEqual(reopened.playlist("set-1")?.trackIds, ["track-a", "track-b"])
+    }
+
     func testImportedMediaSurvivesContainerMove() throws {
         let documents = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = documents.appendingPathComponent("AudioLibrary/Artwork")
@@ -22,11 +40,11 @@ final class CommercialUpgradeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: documents) }
         let file = library.appendingPathComponent("disco 1.png")
         try Data([1]).write(to: file)
-        let old = "/private/var/mobile/Containers/Data/Application/OLD/Documents/AudioLibrary/Artwork/disco 1.png"
+        let old = "/private/var/mobile/Containers/Data/Application/00000000-0000-0000-0000-000000000012/Documents/AudioLibrary/Artwork/disco 1.png"
         XCTAssertEqual(ImportedMediaPath.resolve(old, documents: documents), file.path)
         XCTAssertEqual(ImportedMediaPath.resolve(URL(fileURLWithPath: old).absoluteString, documents: documents), file.absoluteString)
         XCTAssertEqual(ImportedMediaPath.resolve(file.path, documents: documents), file.path)
-        for untouched in [old + ".missing", "https://example.com/art", "/other/file.wav",
+        for untouched in [old + ".missing", "/other/Documents/AudioLibrary/Artwork/disco 1.png", "https://example.com/art", "/other/file.wav",
                           "/Documents/AudioLibrary/../Artwork/disco 1.png"] {
             XCTAssertEqual(ImportedMediaPath.resolve(untouched, documents: documents), untouched)
         }

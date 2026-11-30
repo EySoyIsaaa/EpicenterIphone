@@ -76,6 +76,9 @@ private struct LiveConnection: View {
             #endif
             Text(hint).font(.footnote).foregroundStyle(Theme.textSecondary)
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
+        #if DEBUG
+        .onAppear { global.updateDiagnostics() }
+        #endif
     }
 
     private var status: String {
@@ -128,6 +131,10 @@ struct GlobalIsolationView: View {
         NavigationStack {
             Form {
                 LiveConnection()
+                Section("Servicios locales inicializados") {
+                    Text(verbatim: LocalAudioLifecycle.shared.snapshot)
+                        .accessibilityIdentifier("routing.localObjects")
+                }
                 Section("Controles de la prueba") {
                     Toggle("Epicenter", isOn: Binding(get: { global.controls.enabled }, set: { on in
                         global.changeLabControls { $0.enabled = on }

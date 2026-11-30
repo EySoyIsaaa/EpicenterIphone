@@ -37,6 +37,9 @@ final class NativePlaybackController {
 
     init(repository: NativeTrackRepository = NativeTrackRepository()) {
         self.repository = repository
+        #if DEBUG
+        LocalAudioLifecycle.shared.note("controller")
+        #endif
         engine.onTrackFinished = { [weak self] track in
             self?.handleTrackFinished(track)
         }

@@ -19,7 +19,11 @@ final class RemoteCommandManager {
     var registered: Bool { isRegistered }
     private var remoteRequestCounter = 0
 
-    private init() {}
+    private init() {
+        #if DEBUG
+        LocalAudioLifecycle.shared.note("remote")
+        #endif
+    }
 
     func configure(handlers: Handlers) -> [String: Any] {
         self.handlers = handlers

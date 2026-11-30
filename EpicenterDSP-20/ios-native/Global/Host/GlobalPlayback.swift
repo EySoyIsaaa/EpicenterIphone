@@ -210,7 +210,7 @@ final class GlobalPlayback: ObservableObject {
         #if DEBUG
         referenceEQ = nil
         #endif
-        engine?.stop()
+        if let engine { engine.stop(); record("graph stopped") }
         engine = nil
         processor = nil
         effects = nil
@@ -224,7 +224,10 @@ final class GlobalPlayback: ObservableObject {
         guard armed else { return }
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         rememberPhysical(outputs)
-        let nextReason = EpicenterGlobalRoute.outputBlockReason(outputs.map { ($0.portType, $0.portName, $0.uid) }) ?? ""
+        var nextReason = EpicenterGlobalRoute.outputBlockReason(outputs.map { ($0.portType, $0.portName, $0.uid) }) ?? ""
+        if variant == .multiRoute, nextReason.isEmpty, outputs.count != 1 {
+            nextReason = "multiRoute experiment requires exactly one physical output"
+        }
         if blockReason != nextReason {
             record("gate=\(nextReason.isEmpty ? "open" : nextReason) outputs=\(ports(outputs))")
         }
@@ -241,7 +244,7 @@ final class GlobalPlayback: ObservableObject {
         physicalOutput = outputs.map(\.portName).joined(separator: " · ")
         // Only restore the speaker if it was the actual single output before takeover.
         // Never redirect disconnected headphones to a loudspeaker.
-        if variant != .prototype, EpicenterGlobalRoute.isSelected, ownsTransport, engine?.isRunning == true,
+        if variant != .prototype, variant != .multiRoute, EpicenterGlobalRoute.isSelected, ownsTransport, engine?.isRunning == true,
            lastPhysicalType == .builtInSpeaker, !triedSpeakerRecovery {
             triedSpeakerRecovery = true
             do {
@@ -267,13 +270,27 @@ final class GlobalPlayback: ObservableObject {
         logger.error("\(self.lastFailure, privacy: .private)")
     }
 
+    private func configureReferenceCategory() throws {
+        try sessionOps.perform("Global.setCategory(playAndRecord)") {
+            try $0.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
+        }
+    }
+
     private func startEngine() throws {
         stopEngine()
         let session = AVAudioSession.sharedInstance()
         sessionStage = "setCategory"
-        try sessionOps.perform("Global.setCategory(playAndRecord)") {
-            try $0.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
+        #if DEBUG
+        if variant == .multiRoute {
+            try sessionOps.perform("Global.setCategory(multiRoute)") {
+                try $0.setCategory(.multiRoute, mode: .default, options: [.mixWithOthers])
+            }
+        } else {
+            try configureReferenceCategory()
         }
+        #else
+        try configureReferenceCategory()
+        #endif
         sessionStage = "setPreferredSampleRate"
         do { try sessionOps.perform("Global.setPreferredSampleRate(48000)") { try $0.setPreferredSampleRate(48000) } } catch { rememberFailure(error) }
         sessionStage = "setPreferredIOBufferDuration"
@@ -282,11 +299,12 @@ final class GlobalPlayback: ObservableObject {
         try sessionOps.perform("Global.setActive(true)") { try $0.setActive(true) }
         sessionActivation = "setActive(true) succeeded"
         sessionStage = "active"
-        if let builtin = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+        if variant != .multiRoute, let builtin = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
             sessionStage = "setPreferredInput"
             do { try sessionOps.perform("Global.setPreferredInput(builtInMic)") { try $0.setPreferredInput(builtin) } } catch { rememberFailure(error) }
         }
 
+        record("create AVAudioEngine and source · \(ports(session.currentRoute.outputs))")
         sessionStage = "prepare audio graph"
         let graph = AVAudioEngine()
         let source = GlobalAudio()
@@ -322,11 +340,13 @@ final class GlobalPlayback: ObservableObject {
         if variant != .prototype { applySettings(controls) }
         graph.mainMixerNode.outputVolume = 0
         graph.prepare()
+        record("graph prepared · \(ports(session.currentRoute.outputs))")
         // AVAudioEngine negotiates the device rate at the physical output.
         sessionStage = "AVAudioEngine.start"
         try graph.start()
         sessionStage = "running"
         engine = graph
+        record("graph started · \(ports(session.currentRoute.outputs))")
         if variant == .prototype { applySettings(controls) }
         refreshRoute()
     }
@@ -461,7 +481,7 @@ final class GlobalPlayback: ObservableObject {
         stats.keys.sorted().map { "\($0): \(stats[$0]!)" }.joined(separator: "\n")
     }
 
-    private func updateDiagnostics() {
+    func updateDiagnostics() {
         var values = processor?.measurements() ?? [:]
         values["listener"] = link.listening
         values["localhostPort"] = MDP_LINK_PORT
@@ -479,9 +499,10 @@ final class GlobalPlayback: ObservableObject {
             }
         }
         values["interrupted"] = interrupted
-        values["transportOwner"] = ownsTransport ? "Global" : "Local"
+        values["transportOwner"] = ownsTransport ? "Global" : (variant.isolatedLaunch ? "Idle" : "Local")
         values["engineRunning"] = engine?.isRunning == true
         values["variant"] = variant.rawValue
+        values["localObjectsCreated"] = LocalAudioLifecycle.shared.snapshot
         values["routeSharingPolicy"] = AVAudioSession.sharedInstance().routeSharingPolicy.rawValue
         values["sessionCalls"] = sessionOps.history
         values["packetRMSBeforeGate"] = link.packetRMS

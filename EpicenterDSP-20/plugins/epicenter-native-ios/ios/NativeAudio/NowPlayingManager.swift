@@ -4,6 +4,11 @@ import UIKit
 
 final class NowPlayingManager {
     private let infoCenter = MPNowPlayingInfoCenter.default()
+    init() {
+        #if DEBUG
+        LocalAudioLifecycle.shared.note("nowPlaying")
+        #endif
+    }
     var hasPublishedInfo: Bool { infoCenter.nowPlayingInfo != nil }
     private var nowPlayingInfo: [String: Any] = [:]
     private var lastElapsedUpdateAt: Date?

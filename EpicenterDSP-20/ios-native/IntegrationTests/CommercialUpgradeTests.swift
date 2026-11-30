@@ -28,7 +28,7 @@ final class CommercialUpgradeTests: XCTestCase {
     }
 
     func testIsolationVariantsExcludeLocalMedia() {
-        for variant in [RoutingExperiment.prototype, .isolated, .localEngine, .localObservers] {
+        for variant in [RoutingExperiment.prototype, .isolated, .localEngine, .localObservers, .multiRoute] {
             XCTAssertTrue(variant.isolatedLaunch)
             XCTAssertFalse(variant.usesLocalMedia)
         }

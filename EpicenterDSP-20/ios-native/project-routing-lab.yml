@@ -1,0 +1,20 @@
+# Exercise the actual Global host in the simulator. The MediaDevice extension requires iphoneos.
+include:
+  - path: project.yml
+name: EpicenterDSP-Routing-Lab
+targets:
+  EpicenterDSP:
+    sources:
+      - path: Global/Host/GlobalAudio.mm
+      - path: Global/Host/GlobalAudio.h
+      - path: Global/Host/GlobalPlayback.swift
+      - path: Global/Shared
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: Global/Host/Bridging.h
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG EPICENTER_LRCLIB FUSION_GLOBAL"
+  EpicenterDSPUITests:
+    sources:
+      - path: RoutingLabTests

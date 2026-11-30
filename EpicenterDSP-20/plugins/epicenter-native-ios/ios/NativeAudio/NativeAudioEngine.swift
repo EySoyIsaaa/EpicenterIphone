@@ -142,6 +142,9 @@ final class NativeAudioEngine {
     var canApplyCustomEpicenter: Bool { !isFallbackPlayback && loadedTrack != nil }
 
     init() {
+        #if DEBUG
+        LocalAudioLifecycle.shared.note("engine")
+        #endif
         effects.attach(to: engine)
         engine.attach(fallbackPlayerNode)
         configureSourceNode(format: AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!)

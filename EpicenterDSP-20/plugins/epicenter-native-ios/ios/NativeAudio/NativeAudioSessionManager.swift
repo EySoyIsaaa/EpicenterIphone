@@ -11,6 +11,9 @@ final class NativeAudioSessionManager: NSObject {
 
     override init() {
         super.init()
+        #if DEBUG
+        LocalAudioLifecycle.shared.note("observers")
+        #endif
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(handleInterruption(_:)),

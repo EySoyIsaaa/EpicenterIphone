@@ -64,6 +64,9 @@ final class AudioService: ObservableObject {
     private var lastNativeRevision = -1
 
     private init() {
+        #if DEBUG
+        LocalAudioLifecycle.shared.note("audioService")
+        #endif
         playback.setEventEmitter { [weak self] event, data in
             Task { @MainActor in self?.apply(event: event, data: data) }
         }

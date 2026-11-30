@@ -112,6 +112,14 @@ final class GlobalPlayback: ObservableObject {
         if !on { stop(); return }
         connectionFailed = false
         interruptionNeedsResume = false
+        if NativePlaybackController.shared.isTransportSuspended {
+            connectionFailed = true
+            sessionStage = "local transport held by PCM experiment"
+            #if DEBUG
+            updateDiagnostics()
+            #endif
+            return
+        }
         lastFailure = ""
         routeEvents.removeAll()
         lastPhysicalRoute = "—"
@@ -183,13 +191,7 @@ final class GlobalPlayback: ObservableObject {
         guard armed else { return }
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
         rememberPhysical(outputs)
-        let hasVirtual = outputs.contains { EpicenterGlobalRoute.matches(name: $0.portName, uid: $0.uid) }
-        let nextReason: String
-        if outputs.isEmpty { nextReason = "currentRoute.outputs is empty" }
-        else if hasVirtual { nextReason = "host output matches the EpicenterDSP virtual device" }
-        else if outputs.contains(where: { $0.portType == .airPlay }) {
-            nextReason = "host AirPlay output has no confirmed physical sink"
-        } else { nextReason = "" }
+        let nextReason = EpicenterGlobalRoute.outputBlockReason(outputs.map { ($0.portType, $0.portName, $0.uid) }) ?? ""
         if blockReason != nextReason {
             record("gate=\(nextReason.isEmpty ? "open" : nextReason) outputs=\(ports(outputs))")
         }
@@ -199,7 +201,7 @@ final class GlobalPlayback: ObservableObject {
         physicalOutput = outputs.map(\.portName).joined(separator: " · ")
         // Only restore the speaker if it was the actual single output before takeover.
         // Never redirect disconnected headphones to a loudspeaker.
-        if safetyBlocked, ownsTransport, engine?.isRunning == true,
+        if EpicenterGlobalRoute.isSelected, ownsTransport, engine?.isRunning == true,
            lastPhysicalType == .builtInSpeaker, !triedSpeakerRecovery {
             triedSpeakerRecovery = true
             do {
@@ -308,6 +310,8 @@ final class GlobalPlayback: ObservableObject {
         defer { updateDiagnostics() }
         #endif
         if !link.hasPeer, ownsTransport {
+            connectionFailed = false
+            lastPCMTime = -Double.infinity
             stopEngine()
             releaseTransport()
             receiving = false
@@ -369,6 +373,7 @@ final class GlobalPlayback: ObservableObject {
         values["engineRunning"] = engine?.isRunning == true
         values["local"] = NativePlaybackController.shared.localTransportDescription
         values["lastPhysical"] = lastPhysicalRoute
+        values["status"] = status
         values["gate"] = blockReason.isEmpty ? "clear" : blockReason
         values["lastError"] = lastFailure
         values["recentEvents"] = routeEvents.joined(separator: "\n")

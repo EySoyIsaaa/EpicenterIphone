@@ -1,8 +1,20 @@
+import AVFoundation
 import Foundation
 import XCTest
 @testable import EpicenterDSP
 
 final class CommercialUpgradeTests: XCTestCase {
+    func testOnlyCurrentHostOutputsCanPermitRendering() {
+        let wired = (AVAudioSession.Port.headphones, "Auriculares", "jack")
+        let bt = (AVAudioSession.Port.bluetoothA2DP, "Mis EpicenterDSP Global Headphones", "bt-id")
+        let own = (AVAudioSession.Port.airPlay, "Global", "route:45504943-474C-4F42-8000-000000000001")
+        XCTAssertNil(EpicenterGlobalRoute.outputBlockReason([wired, bt]))
+        XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([]))
+        XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([wired, own]))
+        XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([(.airPlay, "AirPlay", "?")]))
+        XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([(.airPlay, "EpicenterDSP Global", "unknown")]))
+    }
+
     func testImportedMediaSurvivesContainerMove() throws {
         let documents = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let library = documents.appendingPathComponent("AudioLibrary/Artwork")

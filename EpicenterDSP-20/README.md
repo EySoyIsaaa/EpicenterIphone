@@ -9,6 +9,7 @@ bash ABRIR_APP_NATIVA.command --global
 
 Para ejecutar la edición local en simulador o en un iPhone sin la extensión, usa `bash ABRIR_APP_NATIVA.command`. La edición unificada requiere Xcode con SDK de iPhoneOS 27 y un iPhone con iOS 27 para comprobar la ruta Global. El destino de la app conserva iOS 15.6.
 
+- [Build 24, actualización desde producción y diagnóstico de la salida](docs/BUILD24.md)
 - [Implementación, firma y pruebas de la 20.0](docs/EPICENTERDSP_20.md)
 - [Resultados de las pruebas](docs/integrity/20-portable-dsp.json)
 - [Estado del respaldo funcional](GLOBAL_DEVELOPMENT_STATUS.md)

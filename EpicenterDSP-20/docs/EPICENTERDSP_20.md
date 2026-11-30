@@ -1,5 +1,7 @@
 # EpicenterDSP 20.0 · implementación y validación
 
+[Auditoría y diagnóstico del build 24](BUILD24.md)
+
 ## Arquitectura
 
 El esquema principal conserva los cinco destinos originales y añade **Tiempo real / Live**. Una barra propia evita la pestaña «Más» y conserva el estado de las secciones ya visitadas. Los lectores de pantalla reciben el nombre de cada botón, también con texto de accesibilidad. El tutorial 20.0 utiliza una clave nueva, respeta omisión y se abre desde Tiempo real y Ajustes. La vista dedicada de letras se presenta desde Inicio y conserva el reloj, el desplazamiento, la búsqueda, el ajuste de sincronía y el seek.
@@ -22,7 +24,7 @@ bash ABRIR_APP_NATIVA.command --global
 
 Selecciona el esquema **EpicenterDSP-20** dentro de **EpicenterDSP-20-Global.xcodeproj**. Selecciona un iPhone con iOS 27 o posterior y asigna el mismo equipo a los dos targets. La app usa `com.epicenterdsp.player` y la extensión embebida usa `com.epicenterdsp.player.route`. Se conserva el protocolo `media-device-protocol.com.epicenterdsp.fusiondev.global`. El entitlement del host sigue con el array vacío como el prototipo, y la extensión declara el identificador del protocolo. El perfil real deberá autorizar el uso. La app conserva su sesión de audio y la capacidad de audio en segundo plano. Si el sistema muestra una solicitud por la categoría dúplex, el código de Tiempo real toma audio del enlace MediaDevice y no instala entrada de micrófono.
 
-El proyecto incorpora el icono y nombre **EpicenterDSP**, `MARKETING_VERSION=20.0`, build provisional **23** y mínimo de iOS 15.6 para la app. La extensión requiere iOS 27. El host carece de dependencia directa de MediaDevice. Probar la instalación del paquete con extensión sobre un iPhone anterior a iOS 27 sigue pendiente. La variante local compila sin la extensión para verificar versiones anteriores. La pestaña Live informa si la instalación no admite la función.
+El proyecto incorpora el icono y nombre **EpicenterDSP**, `MARKETING_VERSION=20.0`, build **24** y mínimo de iOS 15.6 para la app. La extensión requiere iOS 27. El host carece de dependencia directa de MediaDevice. Probar la instalación del paquete con extensión sobre un iPhone anterior a iOS 27 sigue pendiente. La variante local compila sin la extensión para verificar versiones anteriores. La pestaña Live informa si la instalación no admite la función.
 
 ```sh
 cd ios-native

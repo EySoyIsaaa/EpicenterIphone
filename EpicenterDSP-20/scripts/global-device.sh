@@ -24,7 +24,9 @@ fi
 export EPICENTER_DEVICE_SDK="$sdk" EPICENTER_SWIFTC="$swiftc"
 "$swiftc" --version
 echo "SDK $sdk_path · Swift $swiftc"
-printf '%s\n' 'import MediaDevice' | "$swiftc" -sdk "$sdk_path" -target arm64-apple-ios27.0 -typecheck -
+if ! printf '%s\n' 'import MediaDevice' | "$swiftc" -sdk "$sdk_path" -target arm64-apple-ios27.0 -typecheck -; then
+    echo "La prueba aislada de import MediaDevice falló. Xcode registrará el diagnóstico con los ajustes del target." >&2
+fi
 xcodegen generate --spec "$spec" --use-cache
 if [[ "$mode" == --open ]]; then
     open -a "${DEVELOPER_DIR%/Contents/Developer}" "$project.xcodeproj"

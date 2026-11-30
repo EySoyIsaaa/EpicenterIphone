@@ -2,8 +2,20 @@ import AVFoundation
 
 enum EpicenterGlobalRoute {
     static func matches(name: String, uid: String) -> Bool {
-        name.localizedCaseInsensitiveContains("EpicenterDSP Global") ||
-        uid.localizedCaseInsensitiveContains("45504943-474C-4F42")
+        name.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare("EpicenterDSP Global") == .orderedSame ||
+        uid.localizedCaseInsensitiveContains("45504943-474C-4F42-8000-000000000001")
+    }
+
+    static func outputBlockReason(_ outputs: [(type: AVAudioSession.Port, name: String, uid: String)]) -> String? {
+        if outputs.isEmpty { return "currentRoute.outputs is empty" }
+        if outputs.contains(where: { matches(name: $0.name, uid: $0.uid) }) {
+            return "host output matches the EpicenterDSP virtual device"
+        }
+        if outputs.contains(where: { $0.type == .airPlay }) {
+            return "host AirPlay output has no confirmed physical sink"
+        }
+        return nil
     }
 
     static var isSelected: Bool {

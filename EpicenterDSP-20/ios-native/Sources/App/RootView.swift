@@ -61,7 +61,8 @@ struct RootView: View {
                     navigationBar
                         .padding(.horizontal, 12)
                         .padding(.bottom, 4)
-                    .accessibilityIdentifier("epicenter.tabs")
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("epicenter.tabs")
                 }
             }
             .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: playback.recording != nil && selection != .inicio)

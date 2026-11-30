@@ -53,6 +53,7 @@ final class NativePlaybackController {
     }
 
     private var sourceSuspended = false
+    var isTransportSuspended: Bool { queue.sync { sourceSuspended } }
     func setSourceSuspended(_ suspended: Bool, handoffToGlobal: Bool = false) {
         queue.sync {
             guard suspended != sourceSuspended else { return }

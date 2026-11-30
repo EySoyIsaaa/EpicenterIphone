@@ -1,0 +1,8 @@
+Desde el código privado de EpicenterDSP 20.0:
+brew install xcodegen
+bash ABRIR_APP_NATIVA.command --global
+
+Esquema: EpicenterDSP-20
+Destino: iPhone con iOS 27 o posterior para Tiempo real.
+Para pruebas en simulador abre el proyecto con bash ABRIR_APP_NATIVA.command.
+Ver docs/EPICENTERDSP_20.md para firma y validación.

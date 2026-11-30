@@ -1,3 +1,4 @@
+import ExtensionFoundation
 import Foundation
 import MediaDevice
 import Network

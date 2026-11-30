@@ -66,6 +66,8 @@ struct RootView: View {
                 }
             }
             .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: playback.recording != nil && selection != .inicio)
+            .allowsHitTesting(!showSplash)
+            .accessibilityHidden(showSplash)
             .overlay {
                 if showSplash {
                     SplashView {

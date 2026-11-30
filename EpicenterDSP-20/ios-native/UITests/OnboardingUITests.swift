@@ -22,7 +22,10 @@ final class OnboardingUITests: XCTestCase {
         XCTAssertFalse(button.exists)
         #if targetEnvironment(simulator)
         app.buttons["tab.live"].tap()
-        XCTAssertTrue(app.staticTexts["epicenter.live.unavailable"].exists)
+        let unavailable = app.descendants(matching: .any)
+            .matching(identifier: "epicenter.live.unavailable").firstMatch
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["tab.live"].isSelected)
         #endif
     }
 }

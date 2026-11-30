@@ -44,7 +44,8 @@ struct RenderState {
         *silent = YES;
         for (uint32_t offset = 0; offset < frames; offset += framesPerSlice) {
             const uint32_t count = std::min(framesPerSlice, frames - offset);
-            const uint32_t received = enabled ? [receiver readInterleaved:state->interleaved.data() frames:count] : 0;
+            const uint32_t available = [receiver readInterleaved:state->interleaved.data() frames:count];
+            const uint32_t received = enabled ? available : 0;
             for (uint32_t i = 0; i < received; ++i) {
                 left[offset + i] = state->interleaved[2 * i];
                 right[offset + i] = state->interleaved[2 * i + 1];

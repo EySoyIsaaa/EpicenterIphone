@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum LiveSupport {
     static var available: Bool {
@@ -61,6 +62,17 @@ private struct LiveConnection: View {
             if global.outputActive, !global.physicalOutput.isEmpty {
                 Text(global.physicalOutput).font(.subheadline).foregroundStyle(Theme.textSecondary)
             }
+            #if DEBUG
+            DisclosureGroup(L("Diagnóstico de audio", "Audio diagnostics")) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Button(L("Copiar diagnóstico", "Copy diagnostics")) {
+                        UIPasteboard.general.string = global.diagnosticText
+                    }
+                    Text(verbatim: global.diagnosticText)
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+            #endif
             Text(hint).font(.footnote).foregroundStyle(Theme.textSecondary)
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
     }
@@ -73,7 +85,7 @@ private struct LiveConnection: View {
             return effect ? L("Procesando audio en tiempo real", "Processing audio in real time")
                 : L("Conectado · Audio en reproducción", "Connected · Playing audio")
         }
-        if global.safetyBlocked && global.receiving { return L("Salida física no disponible", "Physical output unavailable") }
+        if global.safetyBlocked && global.receiving && !global.connectionFailed { return L("Salida física no disponible", "Physical output unavailable") }
         if global.connectionFailed { return L("No se pudo conectar el audio", "Audio couldn’t connect") }
         if global.interruptionNeedsResume { return L("Audio interrumpido", "Audio interrupted") }
         if global.receiving { return L("Audio recibido", "Receiving audio") }

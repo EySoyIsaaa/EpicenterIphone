@@ -53,7 +53,8 @@ final class NativePlaybackController {
     }
 
     private var sourceSuspended = false
-    func setSourceSuspended(_ suspended: Bool, releaseSession: Bool = false) {
+    var isTransportSuspended: Bool { queue.sync { sourceSuspended } }
+    func setSourceSuspended(_ suspended: Bool, handoffToGlobal: Bool = false) {
         queue.sync {
             guard suspended != sourceSuspended else { return }
             sourceSuspended = suspended
@@ -63,9 +64,9 @@ final class NativePlaybackController {
                 wasPlayingBeforeInterruption = false
                 emit("playbackStateChanged", engine.playbackState(queue:queueManager.dictionary))
                 remoteCommandManager.detach()
-                if releaseSession {
+                if handoffToGlobal {
                     nowPlayingManager.clear()
-                    sessionManager.deactivateIfPossible()
+                    sessionManager.relinquishPlaybackOwnership()
                 }
             } else { configureRemoteCommands() }
         }
@@ -268,6 +269,7 @@ final class NativePlaybackController {
 
     func stop() -> [String: Any] {
         queue.sync {
+            guard !sourceSuspended else { return ["status":"ignored"] }
             engine.stop(clearTrack: false)
             sessionManager.deactivateIfPossible(keepActiveForQueue: queueManager.currentTrackId != nil)
             stopProgressTimer()
@@ -295,6 +297,12 @@ final class NativePlaybackController {
             return performManualTransition(direction: .previous, source: source, requestId: requestId)
         }
     }
+
+    #if DEBUG
+    var localTransportDescription: String {
+        queue.sync { "suspended=\(sourceSuspended) playing=\(engine.isCurrentlyPlaying) running=\(engine.graphRunning)" }
+    }
+    #endif
 
     func transportPosition() -> Double { queue.sync {engine.currentTimeSeconds()} }
 
@@ -754,10 +762,18 @@ final class NativePlaybackController {
         analysisInFlight[stableId] = request
         if autoEqEnabled && eqOn { updateAutoEQStatus("analyzing") }
 
-        analysisQueue.async { [weak self] in
+        let windows = engine.decodedTrackSnapshot().flatMap { EpicenterAutoEQAnalyzer.sampleWindows(from: $0.buffer) }
+        analysisQueue.async(qos: forceRefresh ? .userInitiated : .utility) { [weak self] in
             guard let self = self else { return }
-            let analysis = EpicenterAutoEQAnalyzer.analyze(fileURL: snapshot.fileURL)
-            print("[AutoEQ] analysis complete valid=\(analysis?.isValid == true) stableId=\(stableId)")
+            let started = ProcessInfo.processInfo.systemUptime
+            let analysis: NativeAudioAnalysis?
+            if let windows = windows {
+                analysis = EpicenterAutoEQAnalyzer.analyze(sampledWindows: windows)
+            } else {
+                analysis = EpicenterAutoEQAnalyzer.analyze(fileURL: snapshot.fileURL)
+            }
+            let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+            print("[AutoEQ] analysis complete valid=\(analysis?.isValid == true) source=\(windows == nil ? "file" : "decoded") elapsedMs=\(elapsed) stableId=\(stableId)")
             self.queue.async {
                 guard self.analysisInFlight[stableId] == request else { return }
                 self.analysisInFlight.removeValue(forKey: stableId)

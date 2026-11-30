@@ -1,0 +1,19 @@
+include:
+  - path: project-global.yml
+
+name: EpicenterDSP-20-Global-Intel
+
+settingGroups:
+  OvertimeDevice:
+    base:
+      SDKROOT: "${EPICENTER_DEVICE_SDK}"
+      SWIFT_EXEC: "${EPICENTER_SWIFTC}"
+      SWIFT_ENABLE_EXPLICIT_MODULES: NO
+
+targets:
+  EpicenterDSP:
+    settings:
+      groups: [OvertimeDevice]
+  EpicenterDSPGlobalExtension:
+    settings:
+      groups: [OvertimeDevice]

@@ -360,6 +360,10 @@ final class NativeAudioEngine {
         }
     }
 
+    #if DEBUG
+    var graphRunning: Bool { engine.isRunning }
+    #endif
+
     func pause() {
         guard audioFile != nil else { return }
         resetMasterVolume()

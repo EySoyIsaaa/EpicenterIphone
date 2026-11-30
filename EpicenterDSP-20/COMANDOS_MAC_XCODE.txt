@@ -1,8 +1,15 @@
-Desde el código privado de EpicenterDSP 20.0:
-brew install xcodegen
-bash ABRIR_APP_NATIVA.command --global
+Desde un clon de EpicenterIphone en main
 
-Esquema: EpicenterDSP-20
-Destino: iPhone con iOS 27 o posterior para Tiempo real.
-Para pruebas en simulador abre el proyecto con bash ABRIR_APP_NATIVA.command.
-Ver docs/EPICENTERDSP_20.md para firma y validación.
+git pull --ff-only origin main
+brew install xcodegen
+bash EpicenterDSP-20/ABRIR_APP_NATIVA.command --global
+
+Compilar sin firma
+bash EpicenterDSP-20/scripts/global-device.sh --build
+
+Compilar con firma, instalar en el iPhone y abrirlo
+bash EpicenterDSP-20/scripts/global-device.sh --install
+
+Si Xcode solicita el equipo, selecciona el mismo equipo en los dos targets o define EPICENTER_TEAM con su identificador antes de ejecutar el script. Para elegir entre varios teléfonos, añade el ID mostrado por xcrun devicectl list devices después de --install. Desbloquea el iPhone antes de abrir la app.
+
+El esquema es EpicenterDSP-20 en ambos proyectos. Con Overtime abre el proyecto con sufijo -Global-Intel. Con Xcode oficial abre el de sufijo -Global. El script registra la configuración y la firma en EpicenterDSP-20/.dev-build/build24.*.

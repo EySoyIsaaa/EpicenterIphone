@@ -370,6 +370,8 @@ final class NativeLibraryDatabase {
         return nil
     }
 
+    private let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+
     private func readTrack(from statement: OpaquePointer?) -> NativeTrack {
         let track = NativeTrack(
             id: text(statement, 0) ?? UUID().uuidString,
@@ -383,9 +385,9 @@ final class NativeLibraryDatabase {
             codec: text(statement, 23),
             qualityClass: text(statement, 24),
             sourceUri: text(statement, 8) ?? "",
-            originalUrl: text(statement, 25) ?? text(statement, 8),
-            playbackUrl: text(statement, 26) ?? text(statement, 10),
-            optimizedUrl: text(statement, 27),
+            originalUrl: ImportedMediaPath.resolve(text(statement, 25) ?? text(statement, 8), documents: documents),
+            playbackUrl: ImportedMediaPath.resolve(text(statement, 26) ?? text(statement, 10), documents: documents),
+            optimizedUrl: ImportedMediaPath.resolve(text(statement, 27), documents: documents),
             optimizedForPlayback: sqlite3_column_int(statement, 28) == 1,
             optimizationStatus: text(statement, 29) ?? "ready",
             optimizationError: text(statement, 30),
@@ -394,7 +396,7 @@ final class NativeLibraryDatabase {
             originalBitrate: nullableInt(statement, 33) ?? nullableInt(statement, 17),
             originalFormat: text(statement, 34) ?? text(statement, 7),
             bookmarkData: data(statement, 9),
-            localFilePath: text(statement, 10),
+            localFilePath: ImportedMediaPath.resolve(text(statement, 10), documents: documents),
             sourceType: text(statement, 11) ?? NativeTrackSourceType.manualIOS.rawValue,
             addedAt: date(statement, 12) ?? Date(),
             updatedAt: date(statement, 13) ?? Date(),
@@ -403,7 +405,7 @@ final class NativeLibraryDatabase {
             bitDepth: nullableInt(statement, 16),
             bitrate: nullableInt(statement, 17),
             channelCount: nullableInt(statement, 18),
-            albumArtUri: text(statement, 19),
+            albumArtUri: ImportedMediaPath.resolve(text(statement, 19), documents: documents),
             isAvailable: sqlite3_column_int(statement, 20) == 1,
             playCount: Int(sqlite3_column_int(statement, 21)),
             lastPlayedAt: date(statement, 22)

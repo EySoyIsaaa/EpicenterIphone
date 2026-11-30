@@ -6,6 +6,10 @@ struct RootView: View {
     @ObservedObject private var locale = LocalizationStore.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tabSelection
+    @AppStorage("hasOnboarded") private var hasOnboarded = false
+    @State private var countedLaunch = false
     @State private var selection: Tab = .inicio
     @State private var visited: Set<Tab> = [.inicio]
     @State private var showSplash = true
@@ -51,30 +55,19 @@ struct RootView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 4) {
                     if playback.recording != nil && selection != .inicio {
-                        MiniPlayer { selection = .inicio }
+                        MiniPlayer { select(.inicio) }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    HStack(spacing: 0) {
-                        ForEach(Tab.allCases, id: \.self) { tab in
-                            Button { visited.insert(tab); selection = tab } label: {
-                                VStack(spacing: 4) {
-                                    Image(systemName: tab.icon).font(.system(size: 18, weight: .medium))
-                                    if !textSize.isAccessibilitySize {
-                                        Text(tab.label).font(.caption2).lineLimit(2).minimumScaleFactor(0.8)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 48)
-                                .contentShape(Rectangle())
-                                .foregroundStyle(selection == tab ? Theme.red : Theme.textSecondary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(tab.label)
-                            .accessibilityAddTraits(selection == tab ? .isSelected : [])
-                            .accessibilityIdentifier("tab." + String(describing: tab))
-                        }
-                    }.background(.bar)
-                    .accessibilityIdentifier("epicenter.tabs")
+                    navigationBar
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 4)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("epicenter.tabs")
                 }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: playback.recording != nil && selection != .inicio)
+            .allowsHitTesting(!showSplash)
+            .accessibilityHidden(showSplash)
             .overlay {
                 if showSplash {
                     SplashView {
@@ -84,10 +77,14 @@ struct RootView: View {
                     .transition(.opacity)
                 }
             }
-            .fullScreenCover(isPresented: $showTour, onDismiss: { tourSeen = true }) {
+            .fullScreenCover(isPresented: $showTour, onDismiss: { tourSeen = true; hasOnboarded = true }) {
                 UpdateTour { tourSeen = true; showTour = false }
             }
             .onAppear {
+                if hasOnboarded && !countedLaunch {
+                    countedLaunch = true
+                    ReviewManager.registerUseAndMaybeAsk()
+                }
                 #if DEBUG && targetEnvironment(simulator)
                 do { try FusionSimulatorFixture.prepareIfRequested() }
                 catch { assertionFailure("Audio fixture: \(error)") }
@@ -103,6 +100,57 @@ struct RootView: View {
             }
             .preferredColorScheme(theme.colorScheme)
             .tint(Theme.red)
+    }
+
+    private func select(_ tab: Tab) {
+        visited.insert(tab)
+        selection = tab
+    }
+
+    @ViewBuilder private var navigationBar: some View {
+        if #available(iOS 26.0, *) {
+            tabButtons.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            tabButtons
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.border, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+        }
+    }
+
+    private var tabButtons: some View {
+        HStack(spacing: 0) {
+            ForEach(Tab.allCases, id: \.self) { tab in
+                Button { select(tab) } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: tab.icon)
+                            .font(.system(size: 18, weight: .medium))
+                            .fixedSize()
+                        if !textSize.isAccessibilitySize {
+                            Text(tab.label)
+                                .font(.system(size: 10, weight: .medium))
+                                .lineLimit(2).minimumScaleFactor(0.75)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
+                    .foregroundStyle(selection == tab ? Theme.red : Theme.textPrimary)
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background {
+                        if selection == tab {
+                            Capsule().fill(.primary.opacity(0.09))
+                                .matchedGeometryEffect(id: "selection", in: tabSelection)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.label)
+                .accessibilityAddTraits(selection == tab ? .isSelected : [])
+                .accessibilityIdentifier("tab." + String(describing: tab))
+            }
+        }
+        .padding(4)
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: selection)
     }
 
     @ViewBuilder private func content(for tab: Tab) -> some View {

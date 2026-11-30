@@ -97,18 +97,51 @@ enum EpicenterAutoEQAnalyzer {
         analyze(fileURL: fileURL)?.gains
     }
 
+    private static func windowCount(frames: AVAudioFramePosition) -> Int {
+        min(maxWindows, Int(frames / AVAudioFramePosition(fftSize)))
+    }
+
+    private static func offset(window: Int, count: Int, frames: AVAudioFramePosition) -> AVAudioFramePosition {
+        let fraction = count > 1 ? Double(window) / Double(count - 1) : 0
+        return AVAudioFramePosition(Double(frames - AVAudioFramePosition(fftSize)) * fraction)
+    }
+
+    /// Copy only the windows needed by the worker so skipping a song releases its playback buffer.
+    static func sampleWindows(from buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let frames = AVAudioFramePosition(buffer.frameLength)
+        let count = windowCount(frames: frames)
+        guard count > 0, buffer.stride == 1, let source = buffer.floatChannelData,
+              let samples = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: AVAudioFrameCount(count * fftSize)),
+              let destination = samples.floatChannelData else { return nil }
+        for index in 0..<count {
+            let start = Int(offset(window: index, count: count, frames: frames))
+            for channel in 0..<Int(buffer.format.channelCount) {
+                destination[channel].advanced(by: index * fftSize).update(from: source[channel].advanced(by: start), count: fftSize)
+            }
+        }
+        samples.frameLength = samples.frameCapacity
+        return samples
+    }
+
+    static func analyze(sampledWindows samples: AVAudioPCMBuffer) -> NativeAudioAnalysis? {
+        let count = Int(samples.frameLength) / fftSize
+        guard count > 0, let measured = averageSpectrumDb(buffer: samples, sampleRate: samples.format.sampleRate,
+                                                         sampledWindowCount: count) else { return nil }
+        return analysis(measuredRawDb: measured)
+    }
+
     static func analyze(fileURL: URL) -> NativeAudioAnalysis? {
-        guard let file = try? AVAudioFile(forReading: fileURL, commonFormat: .pcmFormatFloat32, interleaved: false),
-              file.length >= AVAudioFramePosition(fftSize) else { return nil }
-        let windowCount = min(maxWindows, max(1, Int(file.length / AVAudioFramePosition(fftSize))))
+        guard let file = try? AVAudioFile(forReading: fileURL, commonFormat: .pcmFormatFloat32, interleaved: false) else { return nil }
+        let frames = file.length
+        let windowCount = Self.windowCount(frames: frames)
+        guard windowCount > 0 else { return nil }
         guard let samples = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(windowCount * fftSize)),
               let window = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(fftSize)),
               let destination = samples.floatChannelData else { return nil }
 
         var completedWindows = 0
         for index in 0..<windowCount {
-            let fraction = windowCount > 1 ? Double(index) / Double(windowCount - 1) : 0
-            file.framePosition = AVAudioFramePosition(Double(file.length - AVAudioFramePosition(fftSize)) * fraction)
+            file.framePosition = offset(window: index, count: windowCount, frames: frames)
             do { try file.read(into: window, frameCount: AVAudioFrameCount(fftSize)) }
             catch { continue }
             // Compressed-file length can include encoder padding. A short final
@@ -124,9 +157,7 @@ enum EpicenterAutoEQAnalyzer {
         }
         guard completedWindows > 0 else { return nil }
         samples.frameLength = AVAudioFrameCount(completedWindows * fftSize)
-        guard let measured = averageSpectrumDb(buffer: samples, sampleRate: file.processingFormat.sampleRate,
-                                             sampledWindowCount: completedWindows) else { return nil }
-        return analysis(measuredRawDb: measured)
+        return analyze(sampledWindows: samples)
     }
 
     // MARK: Spectrum measurement (vDSP)
@@ -159,10 +190,14 @@ enum EpicenterAutoEQAnalyzer {
         for w in 0..<windowCount {
             let start = w * stride
             // Downmix to mono (tonal balance is a mono property).
-            for f in 0..<fftSize {
-                var sum: Float = 0
-                for c in 0..<channelCount { sum += channelData[c][start + f] }
-                mono[f] = sum * invChannels
+            mono.withUnsafeMutableBufferPointer { buffer in
+                let output = buffer.baseAddress!
+                output.update(from: channelData[0].advanced(by: start), count: fftSize)
+                for channel in 1..<channelCount {
+                    vDSP_vadd(output, 1, channelData[channel].advanced(by: start), 1, output, 1, vDSP_Length(fftSize))
+                }
+                var scale = invChannels
+                vDSP_vsmul(output, 1, &scale, output, 1, vDSP_Length(fftSize))
             }
             vDSP_vmul(mono, 1, window, 1, &windowed, 1, vDSP_Length(fftSize))
 
@@ -176,7 +211,9 @@ enum EpicenterAutoEQAnalyzer {
                     }
                     vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
                     vDSP_zvmags(&split, 1, &magSq, 1, vDSP_Length(halfN))
-                    for k in 0..<halfN { magAccum[k] += magSq[k] }
+                    magAccum.withUnsafeMutableBufferPointer { accumulated in
+                        vDSP_vadd(accumulated.baseAddress!, 1, magSq, 1, accumulated.baseAddress!, 1, vDSP_Length(halfN))
+                    }
                 }
             }
         }

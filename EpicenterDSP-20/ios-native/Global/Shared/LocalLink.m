@@ -196,6 +196,8 @@ static os_log_t MDPLinkLog(void) {
 
 @implementation MDPLinkReceiver {
     _Atomic int _listenFd;
+    int _lastListenErrno;
+    _Atomic uint64_t _lastPacketMilliseconds;
     _Atomic int _peerFd;
     dispatch_queue_t _q;
     dispatch_source_t _timer;
@@ -229,6 +231,8 @@ static os_log_t MDPLinkLog(void) {
     return self;
 }
 
+- (int)lastListenErrno { return _lastListenErrno; }
+- (uint64_t)lastPacketMilliseconds { return _lastPacketMilliseconds; }
 - (BOOL)listening { return _listenFd >= 0; }
 - (BOOL)hasPeer { return _peerFd >= 0; }
 - (uint64_t)receivedFrames { return _receivedFrames; }
@@ -251,8 +255,10 @@ static os_log_t MDPLinkLog(void) {
 
 - (BOOL)start {
     if (_listenFd >= 0) return YES;
+    _lastListenErrno = 0;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) {
+        _lastListenErrno = errno;
         os_log_error(MDPLinkLog(), "receiver socket failed errno=%d", errno);
         return NO;
     }
@@ -267,11 +273,13 @@ static os_log_t MDPLinkLog(void) {
     inet_pton(AF_INET, MDP_LINK_HOST, &a.sin_addr);
 
     if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        _lastListenErrno = errno;
         os_log_error(MDPLinkLog(), "bind failed errno=%d", errno);
         close(fd);
         return NO;
     }
     if (listen(fd, 1) != 0) {
+        _lastListenErrno = errno;
         os_log_error(MDPLinkLog(), "listen failed errno=%d", errno);
         close(fd);
         return NO;
@@ -280,6 +288,7 @@ static os_log_t MDPLinkLog(void) {
     fcntl(fd, F_SETFL, fl | O_NONBLOCK);
     _listenFd = fd;
     _rxLen = 0;
+    _lastPacketMilliseconds = 0;
     _receivedFrames = _receivedBuffers = _underruns = _overruns = _protocolErrors = _badSamples = 0;
     os_log_error(MDPLinkLog(), "receiver listening port=%d", MDP_LINK_PORT);
 
@@ -302,6 +311,7 @@ static os_log_t MDPLinkLog(void) {
 
 - (void)writeSamples:(const uint8_t *)bytes count:(uint32_t)count {
     uint64_t w = atomic_load_explicit(&_w, memory_order_relaxed);
+    _lastPacketMilliseconds = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
     _receivedFrames += count / 2;
     _receivedBuffers++;
     const uint32_t freeSamples = globalLinkFreeSamples(w, atomic_load_explicit(&_r, memory_order_acquire), RECV_RING_SAMPLES);

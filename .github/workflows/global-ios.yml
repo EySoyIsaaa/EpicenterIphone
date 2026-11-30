@@ -1,0 +1,65 @@
+name: EpicenterDSP Global iOS
+on:
+  pull_request:
+    paths:
+      - 'EpicenterDSP-20/**'
+      - '.github/workflows/global-ios.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Compile Global for iPhone, unsigned
+        run: bash EpicenterDSP-20/scripts/global-device.sh --build
+      - name: Verify generated Intel settings for both targets
+        working-directory: EpicenterDSP-20/ios-native
+        run: |
+          export EPICENTER_DEVICE_SDK=iphoneos$(xcrun --sdk iphoneos --show-sdk-version)
+          export EPICENTER_SWIFTC=$(xcrun --find swiftc)
+          xcodegen generate --spec project-global-intel.yml
+          for config in Debug Release; do
+            for target in EpicenterDSP EpicenterDSPGlobalExtension; do
+              xcodebuild -project EpicenterDSP-20-Global-Intel.xcodeproj -target "$target" \
+                -configuration "$config" -showBuildSettings -json > "$RUNNER_TEMP/intel.json"
+              python3 - "$RUNNER_TEMP/intel.json" <<'PY'
+          import json, os, sys
+          settings = json.load(open(sys.argv[1]))[0]["buildSettings"]
+          assert settings["SDK_NAME"] == os.environ["EPICENTER_DEVICE_SDK"], settings["SDK_NAME"]
+          assert settings["SWIFT_EXEC"] == os.environ["EPICENTER_SWIFTC"]
+          assert settings["SWIFT_ENABLE_EXPLICIT_MODULES"] == "NO"
+          PY
+            done
+          done
+      - name: Run audio, migration, lyrics and navigation tests on the simulator
+        working-directory: EpicenterDSP-20/ios-native
+        run: |
+          xcodegen generate --spec project.yml
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime, devices in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))')
+          xcodebuild -project EpicenterDSP-20.xcodeproj -scheme EpicenterDSP-20 \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -resultBundlePath "$RUNNER_TEMP/Build24.xcresult" CODE_SIGNING_ALLOWED=NO \
+            test
+      - name: Export navigation screenshots
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/Build24.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Build24.xcresult" --output-path "$RUNNER_TEMP/navigation"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          include-hidden-files: true
+          name: build24-xcode
+          path: |
+            EpicenterDSP-20/.dev-build/build24.*/build.log
+            EpicenterDSP-20/.dev-build/build24.*/settings.txt
+            ${{ runner.temp }}/navigation

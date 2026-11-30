@@ -3,6 +3,32 @@ import XCTest
 @testable import EpicenterDSP
 
 final class AutoEQIntegrationTests: XCTestCase {
+    func testDecodedAndFileWindowsProduceIdenticalAutoEQ() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 512_345))
+        buffer.frameLength = buffer.frameCapacity
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for frame in 0..<Int(buffer.frameLength) {
+            let time = Double(frame) / format.sampleRate
+            channels[0][frame] = Float(0.3 * sin(2 * .pi * (55 + 6 * time) * time))
+            channels[1][frame] = Float(0.1 * sin(2 * .pi * 300 * time))
+        }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            try file.write(from: buffer)
+        }
+        let windows = try XCTUnwrap(EpicenterAutoEQAnalyzer.sampleWindows(from: buffer))
+        XCTAssertLessThan(windows.frameLength, buffer.frameLength)
+        let fromPCM = try XCTUnwrap(EpicenterAutoEQAnalyzer.analyze(sampledWindows: windows))
+        let fromFile = try XCTUnwrap(EpicenterAutoEQAnalyzer.analyze(fileURL: url))
+        XCTAssertEqual(fromPCM.gains, fromFile.gains)
+        XCTAssertEqual(fromPCM.bassRelativeDb, fromFile.bassRelativeDb)
+        XCTAssertEqual(fromPCM.deepBassRatio, fromFile.deepBassRatio)
+        XCTAssertEqual(fromPCM.bassCentroidHz, fromFile.bassCentroidHz)
+    }
+
     @MainActor
     func testEnablingAutoEQChangesAlreadyPlayingTrackAndRestoresManualCurve() async throws {
         let audio = AudioService.shared

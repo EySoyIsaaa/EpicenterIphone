@@ -20,8 +20,6 @@ struct PlayerScreen: View {
         audio.currentTrackId.map { favorites.isFavorite($0) } ?? false
     }
 
-    private var isHiRes: Bool { trackInfo?.isHiRes ?? false }
-
     var body: some View {
         ZStack {
             BrandBackground()
@@ -29,8 +27,13 @@ struct PlayerScreen: View {
             if fusion.recording == nil {
                 emptyState
             } else {
-                // En Hi-Res el reproductor lleva la insignia grande; se reduce ~4% para que quepa.
-                GeometryReader { geo in content(artSize: min(370, max(38, min(geo.size.width - 56, geo.size.height - 320)))).frame(width: geo.size.width, height: geo.size.height) }.scaleEffect(isHiRes ? 0.96 : 1.0, anchor: .center)
+                GeometryReader { bounds in
+                    let artwork = min(370, max(60, min(bounds.size.width - 56, bounds.size.height - 460)))
+                    ScrollView(.vertical, showsIndicators: false) {
+                        content(artSize: artwork)
+                            .frame(maxWidth: .infinity, minHeight: bounds.size.height)
+                    }
+                }
             }
         }
         .sheet(isPresented: $showingQueue) { QueueScreen() }
@@ -84,7 +87,6 @@ struct PlayerScreen: View {
             secondaryControls
             Spacer(minLength: 8)
         }
-        .frame(maxHeight: .infinity)
         .padding(.horizontal, 28)
         .padding(.bottom, 10)
     }
@@ -141,7 +143,7 @@ struct PlayerScreen: View {
             } label: {
                 Image(systemName: lyrics.status == L("Buscando letras…", "Looking for lyrics…") ? "ellipsis.bubble" : "quote.bubble")
                     .font(.title2).foregroundStyle(Theme.textMuted.opacity(lyrics.document == nil ? 0.65 : 1))
-            }.accessibilityLabel("Letras").accessibilityIdentifier("fusion.lyrics.toggle")
+            }.accessibilityLabel(L("Letras", "Lyrics")).accessibilityIdentifier("fusion.lyrics.toggle")
             #if DEBUG && targetEnvironment(simulator)
                 .accessibilityValue(FusionSimulatorFixture.observation() ?? "")
             #endif

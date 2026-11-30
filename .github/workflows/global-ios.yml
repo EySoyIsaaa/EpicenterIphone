@@ -18,6 +18,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: command -v xcodegen || brew install xcodegen
+      - name: Inventory public iOS SDK routing declarations
+        run: python3 EpicenterDSP-20/scripts/routing-sdk.py "$(xcrun --sdk iphoneos --show-sdk-path)" | tee "$RUNNER_TEMP/routing-sdk.txt"
       - name: Compile Global for iPhone, unsigned
         run: bash EpicenterDSP-20/scripts/global-device.sh --build
       - name: Verify generated Intel settings for both targets
@@ -46,20 +48,21 @@ jobs:
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime, devices in sorted(json.load(sys.stdin)["devices"].items(), reverse=True) if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")))')
           xcodebuild -project EpicenterDSP-20.xcodeproj -scheme EpicenterDSP-20 \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -resultBundlePath "$RUNNER_TEMP/Build24.xcresult" CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath "$RUNNER_TEMP/Build25.xcresult" CODE_SIGNING_ALLOWED=NO \
             test
       - name: Export navigation screenshots
         if: always()
         run: |
-          if [[ -d "$RUNNER_TEMP/Build24.xcresult" ]]; then
-            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Build24.xcresult" --output-path "$RUNNER_TEMP/navigation"
+          if [[ -d "$RUNNER_TEMP/Build25.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Build25.xcresult" --output-path "$RUNNER_TEMP/navigation"
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           include-hidden-files: true
-          name: build24-xcode
+          name: build25-xcode
           path: |
-            EpicenterDSP-20/.dev-build/build24.*/build.log
-            EpicenterDSP-20/.dev-build/build24.*/settings.txt
+            EpicenterDSP-20/.dev-build/build25.*/build.log
+            EpicenterDSP-20/.dev-build/build25.*/settings.txt
+            ${{ runner.temp }}/routing-sdk.txt
             ${{ runner.temp }}/navigation

@@ -12,22 +12,29 @@ sdk_path=$(xcrun --sdk "$sdk" --show-sdk-path)
 [[ -d "$sdk_path/System/Library/Frameworks/MediaDevice.framework/Modules" ]] || { echo "Faltan los módulos de MediaDevice en $sdk_path" >&2; exit 1; }
 spec=project-global.yml
 project=EpicenterDSP-20-Global
-swiftc=$(xcrun --find swiftc)
+toolchain=${EPICENTER_TOOLCHAIN:-${TOOLCHAINS:-}}
 if [[ $(uname -m) == x86_64 && $(xcodebuild -version | awk '/^Xcode /{print int($2)}') -lt 27 ]]; then
     spec=project-global-intel.yml
     project+=-Intel
-    toolchain=$(/usr/libexec/PlistBuddy -c 'Print :Toolchains:0' "$sdk_path/SDKSettings.plist" 2>/dev/null || true)
-    if [[ -n "$toolchain" ]]; then
-        swiftc=$(xcrun --toolchain "$toolchain" --find swiftc)
+    if [[ -z "$toolchain" ]]; then
+        toolchain=$(/usr/libexec/PlistBuddy -c 'Print :Toolchains:0' "$sdk_path/SDKSettings.plist" 2>/dev/null || true)
     fi
 fi
+if [[ -n "$toolchain" ]]; then export TOOLCHAINS="$toolchain"; fi
+swiftc=$(xcrun --sdk "$sdk" --find swiftc)
+echo "Toolchain: ${TOOLCHAINS:-Xcode default}"
 export EPICENTER_DEVICE_SDK="$sdk" EPICENTER_SWIFTC="$swiftc"
 "$swiftc" --version
 echo "SDK $sdk_path · Swift $swiftc"
-if ! printf '%s\n' 'import MediaDevice' | "$swiftc" -sdk "$sdk_path" -target arm64-apple-ios27.0 -typecheck -; then
-    echo "La prueba aislada de import MediaDevice falló. Xcode registrará el diagnóstico con los ajustes del target." >&2
+probe=$(mktemp -d "${TMPDIR:-/tmp}/epicenter-swift.XXXXXX")
+trap 'rm -f "$probe/probe.swift" "$probe/result"; rmdir "$probe"' EXIT
+printf '%s\n' 'import MediaDevice' 'import AVFAudio' > "$probe/probe.swift"
+if ! "$swiftc" -sdk "$sdk_path" -target arm64-apple-ios27.0 -typecheck "$probe/probe.swift" > "$probe/result" 2>&1; then
+    head -n 8 "$probe/result" >&2
+    echo "El compilador $swiftc no puede importar MediaDevice con $sdk. En Intel abre Overtime, comprueba xcrun swift --version (6.4.2 con tu SDK 27.2) o define EPICENTER_TOOLCHAIN con el identificador instalado." >&2
+    exit 1
 fi
-xcodegen generate --spec "$spec" --use-cache
+xcodegen generate --spec "$spec"
 if [[ "$mode" == --open ]]; then
     open -a "${DEVELOPER_DIR%/Contents/Developer}" "$project.xcodeproj"
     exit
@@ -35,7 +42,7 @@ fi
 
 root="$(cd .. && pwd)/.dev-build"
 mkdir -p "$root"
-run=$(mktemp -d "$root/build24.XXXXXX")
+run=$(mktemp -d "$root/build25.XXXXXX")
 echo "Registros y productos: $run"
 args=(-project "$project.xcodeproj" -scheme EpicenterDSP-20 -configuration Debug -sdk "$sdk"
       -destination 'generic/platform=iOS' -derivedDataPath "$run/DerivedData")
@@ -63,7 +70,7 @@ for path, bundle, protocols in [(app, "com.epicenterdsp.player", []),
     signed = plistlib.loads((logs/(path.name+".entitlements.plist")).read_bytes())
     app_id = signed["application-identifier"]
     team_prefix, _, identifier = app_id.partition(".")
-    if (identifier != bundle or info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != "24"
+    if (identifier != bundle or info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != "25"
             or signed.get("com.apple.developer.media-device-extension") != protocols
             or prefix is not None and prefix != team_prefix):
         sys.exit("Firma, protocolo o versión inesperados en " + str(path))

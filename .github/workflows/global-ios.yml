@@ -12,7 +12,9 @@ permissions:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - run: command -v xcodegen || brew install xcodegen
@@ -37,7 +39,7 @@ jobs:
           PY
             done
           done
-      - name: Exercise the six tabs and upgrade compatibility on the simulator
+      - name: Run audio, migration, lyrics and navigation tests on the simulator
         working-directory: EpicenterDSP-20/ios-native
         run: |
           xcodegen generate --spec project.yml
@@ -45,8 +47,7 @@ jobs:
           xcodebuild -project EpicenterDSP-20.xcodeproj -scheme EpicenterDSP-20 \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             -resultBundlePath "$RUNNER_TEMP/Build24.xcresult" CODE_SIGNING_ALLOWED=NO \
-            -only-testing:EpicenterDSPTests/CommercialUpgradeTests \
-            -only-testing:EpicenterDSPUITests/Navigation24Tests test
+            test
       - name: Export navigation screenshots
         if: always()
         run: |

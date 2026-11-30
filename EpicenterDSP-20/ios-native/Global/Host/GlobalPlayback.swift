@@ -392,7 +392,7 @@ final class GlobalPlayback: ObservableObject {
         values["local"] = NativePlaybackController.shared.localTransportDescription
         values["lastPhysical"] = lastPhysicalRoute
         values["status"] = status
-        values["gate"] = blockReason.isEmpty ? "clear" : blockReason
+        values["routeGate"] = blockReason.isEmpty ? "clear" : blockReason
         values["lastError"] = lastFailure
         values["recentEvents"] = routeEvents.joined(separator: "\n")
         values["framesIn"] = link.receivedFrames

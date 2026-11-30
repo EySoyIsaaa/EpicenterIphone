@@ -15,6 +15,11 @@ enum EpicenterGlobalRoute {
         if outputs.contains(where: { $0.type == .airPlay }) {
             return "host AirPlay output has no confirmed physical sink"
         }
+        let physicalTypes: Set<AVAudioSession.Port> = [.builtInSpeaker, .builtInReceiver, .headphones,
+            .lineOut, .usbAudio, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .HDMI, .carAudio]
+        if let unknown = outputs.first(where: { !physicalTypes.contains($0.type) }) {
+            return "unverified host output: \(unknown.type.rawValue)"
+        }
         return nil
     }
 

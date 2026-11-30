@@ -9,8 +9,8 @@ final class NativePlaybackController {
     private let engine = NativeAudioEngine()
     private let sessionManager = NativeAudioSessionManager()
     private let queueManager = NativeQueueManager()
-    private let nowPlayingManager = NowPlayingManager()
-    private let remoteCommandManager = RemoteCommandManager.shared
+    private let nowPlayingManager = RoutingExperiment.active.usesLocalMedia ? NowPlayingManager() : nil
+    private let remoteCommandManager = RoutingExperiment.active.usesLocalMedia ? RemoteCommandManager.shared : nil
     private let repository: NativeTrackRepository
     private let queue = DispatchQueue(label: "com.epicenter.hifi.native-playback-controller")
     private var progressTimer: Timer?
@@ -63,9 +63,9 @@ final class NativePlaybackController {
                 stopProgressTimer()
                 wasPlayingBeforeInterruption = false
                 emit("playbackStateChanged", engine.playbackState(queue:queueManager.dictionary))
-                remoteCommandManager.detach()
+                remoteCommandManager?.detach()
                 if handoffToGlobal {
-                    nowPlayingManager.clear()
+                    nowPlayingManager?.clear()
                     sessionManager.relinquishPlaybackOwnership()
                 }
             } else { configureRemoteCommands() }
@@ -274,7 +274,7 @@ final class NativePlaybackController {
             sessionManager.deactivateIfPossible(keepActiveForQueue: queueManager.currentTrackId != nil)
             stopProgressTimer()
             let state = engine.playbackState(queue: queueManager.dictionary)
-            nowPlayingManager.updateStopped(elapsedTime: state["currentTime"] as? Double ?? 0)
+            nowPlayingManager?.updateStopped(elapsedTime: state["currentTime"] as? Double ?? 0)
             emit("playbackStateChanged", state)
             return state
         }
@@ -299,6 +299,11 @@ final class NativePlaybackController {
     }
 
     #if DEBUG
+    var mediaDescription: String {
+        queue.sync {
+            "remote=\(remoteCommandManager?.registered == true) nowPlaying=\(nowPlayingManager?.hasPublishedInfo == true) observers=installed"
+        }
+    }
     var localTransportDescription: String {
         queue.sync { "suspended=\(sourceSuspended) playing=\(engine.isCurrentlyPlaying) running=\(engine.graphRunning)" }
     }
@@ -960,7 +965,7 @@ final class NativePlaybackController {
     private func finishCompletedTrack(_ track: NativeTrack) {
         stopProgressTimer()
         let state = engine.playbackState(queue: queueManager.dictionary)
-        nowPlayingManager.updateStopped(elapsedTime: state["currentTime"] as? Double ?? 0)
+        nowPlayingManager?.updateStopped(elapsedTime: state["currentTime"] as? Double ?? 0)
         emit("playbackStateChanged", state)
         emit("trackEnded", ["status": "ok", "track": track.dictionary])
     }
@@ -1019,7 +1024,7 @@ final class NativePlaybackController {
 
 
     private func configureRemoteCommands() {
-        _ = remoteCommandManager.configure(
+        _ = remoteCommandManager?.configure(
             handlers: RemoteCommandManager.Handlers(
                 play: { [weak self] in self?.isSuccessfulPlaybackResponse(self?.play()) == true },
                 pause: { [weak self] in self?.isSuccessfulPlaybackResponse(self?.pause()) == true },
@@ -1042,7 +1047,7 @@ final class NativePlaybackController {
     }
 
     private func updateNowPlayingMetadata(for track: NativeTrack, from state: [String: Any], playbackRate: Double) {
-        nowPlayingManager.updateMetadata(
+        nowPlayingManager?.updateMetadata(
             for: track,
             duration: state["duration"] as? Double ?? Double(track.durationMs) / 1000.0,
             elapsedTime: state["currentTime"] as? Double ?? 0,
@@ -1051,7 +1056,7 @@ final class NativePlaybackController {
     }
 
     private func updateNowPlayingPlayback(from state: [String: Any], playbackRate: Double, force: Bool) {
-        nowPlayingManager.updatePlayback(
+        nowPlayingManager?.updatePlayback(
             elapsedTime: state["currentTime"] as? Double ?? 0,
             playbackRate: playbackRate,
             force: force

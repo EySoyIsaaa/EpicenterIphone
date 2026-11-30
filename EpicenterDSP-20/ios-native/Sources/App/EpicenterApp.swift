@@ -9,7 +9,15 @@ import SwiftUI
 struct EpicenterApp: App {
     var body: some Scene {
         WindowGroup {
+            #if DEBUG && FUSION_GLOBAL
+            if #available(iOS 27.0, *), RoutingExperiment.active.isolatedLaunch {
+                GlobalIsolationView()
+            } else {
+                RootView()
+            }
+            #else
             RootView()
+            #endif
         }
     }
 }

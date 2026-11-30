@@ -163,9 +163,8 @@ struct FusionPCMExperimentView: View {
         let instance = FusionPCMExperiment()
         experiment = instance
         applyControls()
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default)
-        try session.setActive(true)
+        try AudioSessionOperations.shared.perform("PCM experiment.setCategory(playback)") { try $0.setCategory(.playback, mode: .default) }
+        try AudioSessionOperations.shared.perform("PCM experiment.setActive(true)") { try $0.setActive(true) }
         return instance
     }
 

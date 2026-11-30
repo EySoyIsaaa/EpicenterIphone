@@ -16,6 +16,9 @@ constexpr bool trackMetrics = false;
 struct RenderState {
     fusion::PCMExperiment processor;
     std::atomic_bool permitsOutput{false};
+    std::atomic<uint64_t> gateGeneration{0};
+    uint64_t observedGeneration = 0;
+    uint32_t fadeFrame = 0;
     std::atomic<uint64_t> renderedFrames{0};
     std::array<float, framesPerSlice * 2> interleaved{};
 };
@@ -41,6 +44,11 @@ struct RenderState {
         auto *right = static_cast<float *>(output->mBuffers[1].mData);
         if (!left || !right) return kAudio_ParamError;
         const bool enabled = state->permitsOutput.load(std::memory_order_relaxed) && receiver.hasPeer;
+        const auto generation = state->gateGeneration.load(std::memory_order_acquire);
+        if (state->observedGeneration != generation) {
+            state->observedGeneration = generation;
+            state->fadeFrame = 0;
+        }
         *silent = YES;
         for (uint32_t offset = 0; offset < frames; offset += framesPerSlice) {
             const uint32_t count = std::min(framesPerSlice, frames - offset);
@@ -56,6 +64,12 @@ struct RenderState {
                 *silent = NO;
                 state->renderedFrames.fetch_add(received, std::memory_order_relaxed);
                 state->processor.render(left + offset, right + offset, received, false, trackMetrics);
+                // Five milliseconds at the fixed 48 kHz transport when entering a safe route.
+                for (uint32_t i = 0; i < received && state->fadeFrame < 240; ++i) {
+                    const float gain = static_cast<float>(++state->fadeFrame) / 240.0f;
+                    left[offset + i] *= gain;
+                    right[offset + i] *= gain;
+                }
             }
         }
         return noErr;
@@ -66,7 +80,10 @@ struct RenderState {
 - (uint64_t)renderedFrames { return _state->renderedFrames.load(std::memory_order_relaxed); }
 - (AVAudioSourceNode *)source { return _source; }
 - (BOOL)permitsOutput { return _state->permitsOutput.load(std::memory_order_relaxed); }
-- (void)setPermitsOutput:(BOOL)enabled { _state->permitsOutput.store(enabled, std::memory_order_relaxed); }
+- (void)setPermitsOutput:(BOOL)enabled {
+    if (!enabled && _state->permitsOutput.exchange(false)) _state->gateGeneration.fetch_add(1);
+    if (enabled) _state->permitsOutput.store(true);
+}
 
 - (void)configureEnabled:(BOOL)enabled headphones:(BOOL)headphones intensity:(float)intensity
                    sweep:(float)sweep width:(float)width balance:(float)balance volume:(float)volume {

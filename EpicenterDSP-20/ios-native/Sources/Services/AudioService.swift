@@ -81,6 +81,7 @@ final class AudioService: ObservableObject {
     private var likeCommandTarget: Any?
 
     func setLocalFeedbackEnabled(_ enabled: Bool) {
+        guard RoutingExperiment.active.usesLocalMedia else { return }
         let command = MPRemoteCommandCenter.shared().likeCommand
         if let target = likeCommandTarget {
             command.removeTarget(target)
@@ -90,6 +91,7 @@ final class AudioService: ObservableObject {
     }
 
     private func configureLikeCommand() {
+        guard RoutingExperiment.active.usesLocalMedia else { return }
         let like = MPRemoteCommandCenter.shared().likeCommand
         like.isEnabled = true
         like.localizedTitle = "Me gusta"
@@ -105,6 +107,7 @@ final class AudioService: ObservableObject {
 
     /// Refleja en el sistema si la canción actual es favorita (corazón lleno / vacío).
     func updateLikeCommandState() {
+        guard RoutingExperiment.active.usesLocalMedia else { return }
         let isFav = currentTrackId.map { LibraryStore.shared.isFavorite($0) } ?? false
         MPRemoteCommandCenter.shared().likeCommand.isActive = isFav
     }

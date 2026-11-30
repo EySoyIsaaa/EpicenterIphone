@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../ios-native"
 mode=${1:---install}
-case "$mode" in --open|--install|--build) ;; *) echo "Uso: $0 [--open|--build|--install [ID del iPhone]]" >&2; exit 2 ;; esac
+case "$mode" in --open|--install|--build|--reference-control|--build-control|--install-reference|--build-reference) ;; *) echo "Uso: $0 [--open|--build|--install|--reference-control|--build-control] [ID del iPhone]" >&2; exit 2 ;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 [[ -d "$DEVELOPER_DIR/Contents/Developer" ]] && DEVELOPER_DIR="$DEVELOPER_DIR/Contents/Developer"
 xcodebuild -version
@@ -26,6 +26,20 @@ echo "Toolchain: ${TOOLCHAINS:-Xcode default}"
 export EPICENTER_DEVICE_SDK="$sdk" EPICENTER_SWIFTC="$swiftc"
 "$swiftc" --version
 echo "SDK $sdk_path · Swift $swiftc"
+module=$(find "$sdk_path/System/Library/Frameworks/MediaDevice.framework/Modules" -name 'arm64*-apple-ios.swiftinterface' | head -n 1)
+if [[ -n "$module" ]]; then
+    python3 - "$swiftc" "$module" <<'PY'
+import pathlib, re, subprocess, sys
+def version(text):
+    match = re.search(r"Swift version (\d+)\.(\d+)", text, re.I)
+    return tuple(map(int, match.groups())) if match else None
+compiler = version(subprocess.check_output([sys.argv[1], "--version"], text=True))
+with pathlib.Path(sys.argv[2]).open() as stream:
+    sdk = version("".join(stream.readline() for _ in range(8)))
+if compiler and sdk and compiler < sdk:
+    sys.exit(f"Swift {compiler[0]}.{compiler[1]} es anterior al módulo MediaDevice de Swift {sdk[0]}.{sdk[1]}. Abre Overtime o selecciona EPICENTER_TOOLCHAIN antes de compilar.")
+PY
+fi
 probe=$(mktemp -d "${TMPDIR:-/tmp}/epicenter-swift.XXXXXX")
 trap 'rm -f "$probe/probe.swift" "$probe/result"; rmdir "$probe"' EXIT
 printf '%s\n' 'import MediaDevice' 'import AVFAudio' > "$probe/probe.swift"
@@ -34,48 +48,81 @@ if ! "$swiftc" -sdk "$sdk_path" -target arm64-apple-ios27.0 -typecheck "$probe/p
     echo "El compilador $swiftc no puede importar MediaDevice con $sdk. En Intel abre Overtime, comprueba xcrun swift --version (6.4.2 con tu SDK 27.2) o define EPICENTER_TOOLCHAIN con el identificador instalado." >&2
     exit 1
 fi
+root="$(cd .. && pwd)/.dev-build"
+scheme=EpicenterDSP-20
+product="EpicenterDSP.app"
+bundle=com.epicenterdsp.player
+build=25
+case "$mode" in
+    --install-reference|--build-reference)
+        mkdir -p "$root"
+        checkout=$(mktemp -d "$root/prototype.XXXXXX")
+        git -C "$checkout" init -q
+        git -C "$checkout" fetch --depth 1 https://github.com/EySoyIsaaa/epicenterdsp-global-ios.git 4d546b0f341054f4c33b401a6f1861989385e894
+        git -C "$checkout" checkout --detach FETCH_HEAD
+        [[ $(git -C "$checkout" rev-parse HEAD) == 4d546b0f341054f4c33b401a6f1861989385e894 ]]
+        cd "$checkout/ios-native"
+        spec=project-global.yml
+        project=EpicenterDSP-Fusion-Global
+        scheme=EpicenterDSP-Global
+        product="EpicenterDSP Global.app"
+        bundle=com.epicenterdsp.player.fusiondev.globalhost
+        build=22
+        ;;
+    --reference-control|--build-control) spec=project-reference-control.yml; project=EpicenterDSP-Reference-Control ;;
+esac
 xcodegen generate --spec "$spec"
 if [[ "$mode" == --open ]]; then
     open -a "${DEVELOPER_DIR%/Contents/Developer}" "$project.xcodeproj"
     exit
 fi
 
-root="$(cd .. && pwd)/.dev-build"
 mkdir -p "$root"
 run=$(mktemp -d "$root/build25.XXXXXX")
 echo "Registros y productos: $run"
-args=(-project "$project.xcodeproj" -scheme EpicenterDSP-20 -configuration Debug -sdk "$sdk"
+args=(-project "$project.xcodeproj" -scheme "$scheme" -configuration Debug -sdk "$sdk"
       -destination 'generic/platform=iOS' -derivedDataPath "$run/DerivedData")
+if [[ "$scheme" == EpicenterDSP-Global && $(uname -m) == x86_64 ]]; then
+    args+=("SWIFT_EXEC=$swiftc" SWIFT_ENABLE_EXPLICIT_MODULES=NO)
+fi
 if [[ -n "${EPICENTER_TEAM:-}" ]]; then args+=("DEVELOPMENT_TEAM=$EPICENTER_TEAM"); fi
 xcodebuild "${args[@]}" -showBuildSettings > "$run/settings.txt"
-if [[ "$mode" == --build ]]; then
+if [[ "$mode" == --build || "$mode" == --build-control || "$mode" == --build-reference ]]; then
     xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$run/build.log"
     exit
 fi
 xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=YES -allowProvisioningUpdates build 2>&1 | tee "$run/build.log"
-app="$run/DerivedData/Build/Products/Debug-iphoneos/EpicenterDSP.app"
+app="$run/DerivedData/Build/Products/Debug-iphoneos/$product"
+if [[ "$mode" == --reference-control ]]; then
+    codesign --verify --strict "$app"
+    [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist") == com.epicenterdsp.player &&
+       $(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist") == 25 &&
+       -z $(find "$app" -name '*.appex' -print -quit) ]] || { echo "Paquete de aislamiento incorrecto" >&2; exit 1; }
+else
 extension=$(find "$app" -type d -name '*.appex' -print | head -1)
 [[ -n "$extension" ]] || { echo "Falta la extensión en el paquete." >&2; exit 1; }
 for target in "$app" "$extension"; do
     codesign --verify --strict "$target"
     codesign -d --entitlements :- "$target" > "$run/$(basename "$target").entitlements.plist"
 done
-python3 - "$run" "$app" "$extension" <<'PY'
+python3 - "$run" "$app" "$extension" "$bundle" "$build" <<'PY'
 import pathlib, plistlib, sys
-logs, app, ext = map(pathlib.Path, sys.argv[1:])
+logs, app, ext = map(pathlib.Path, sys.argv[1:4])
+host, build = sys.argv[4:6]
 prefix = None
-for path, bundle, protocols in [(app, "com.epicenterdsp.player", []),
-    (ext, "com.epicenterdsp.player.route", ["media-device-protocol.com.epicenterdsp.fusiondev.global"])]:
+for path, bundle, protocols in [(app, host, []),
+    (ext, host + ".route", ["media-device-protocol.com.epicenterdsp.fusiondev.global"])]:
     info = plistlib.loads((path/"Info.plist").read_bytes())
     signed = plistlib.loads((logs/(path.name+".entitlements.plist")).read_bytes())
     app_id = signed["application-identifier"]
     team_prefix, _, identifier = app_id.partition(".")
-    if (identifier != bundle or info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != "25"
+    if (identifier != bundle or info["CFBundleIdentifier"] != bundle or info["CFBundleVersion"] != build
             or signed.get("com.apple.developer.media-device-extension") != protocols
             or prefix is not None and prefix != team_prefix):
         sys.exit("Firma, protocolo o versión inesperados en " + str(path))
     prefix = team_prefix
 PY
+fi
 device=${2:-}
 if [[ -z "$device" ]]; then
     xcrun devicectl list devices --json-output "$run/devices.json"
@@ -94,4 +141,4 @@ PY
 fi
 echo "Desbloquea el iPhone para instalar y abrir EpicenterDSP."
 xcrun devicectl device install app --device "$device" "$app"
-xcrun devicectl device process launch --device "$device" com.epicenterdsp.player
+xcrun devicectl device process launch --device "$device" "$bundle"

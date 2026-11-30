@@ -4,6 +4,7 @@ import UIKit
 
 final class NowPlayingManager {
     private let infoCenter = MPNowPlayingInfoCenter.default()
+    var hasPublishedInfo: Bool { infoCenter.nowPlayingInfo != nil }
     private var nowPlayingInfo: [String: Any] = [:]
     private var lastElapsedUpdateAt: Date?
     private let minimumElapsedUpdateInterval: TimeInterval = 1.0

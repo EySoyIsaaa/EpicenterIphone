@@ -51,7 +51,7 @@ struct LiveScreen: View {
 @available(iOS 27.0, *)
 private struct LiveConnection: View {
     @ObservedObject private var global = GlobalPlayback.shared
-    @ObservedObject private var audio = AudioService.shared
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -65,6 +65,7 @@ private struct LiveConnection: View {
             #if DEBUG
             DisclosureGroup(L("Diagnóstico de audio", "Audio diagnostics")) {
                 VStack(alignment: .leading, spacing: 10) {
+                    RoutingVariantPicker()
                     Button(L("Copiar diagnóstico", "Copy diagnostics")) {
                         UIPasteboard.general.string = global.diagnosticText
                     }
@@ -79,7 +80,7 @@ private struct LiveConnection: View {
 
     private var status: String {
         if global.outputActive {
-            let dsp = audio.dsp
+            let dsp = global.controls
             let effect = (dsp.enabled && dsp.intensity > 0) || dsp.eqEnabled || dsp.preamp != 0
                 || (dsp.reverb && dsp.reverbAmount > 0) || (dsp.hall && dsp.hallAmount > 0)
             return effect ? L("Procesando audio en tiempo real", "Processing audio in real time")
@@ -102,4 +103,46 @@ private struct LiveConnection: View {
                  "If Global is still selected, choose your headphones or speakers again in Control Center.")
     }
 }
+#if DEBUG
+@available(iOS 27.0, *)
+private struct RoutingVariantPicker: View {
+    @AppStorage(RoutingExperiment.key) private var next = RoutingExperiment.active.rawValue
+    var body: some View {
+        Text("Activa · " + RoutingExperiment.active.title)
+        Picker("Variante al abrir", selection: $next) {
+            ForEach(RoutingExperiment.allCases, id: \.rawValue) { variant in
+                Text(variant.title).tag(variant.rawValue)
+            }
+        }
+        if next != RoutingExperiment.active.rawValue {
+            Text("Desactiva Global, cierra la app desde el selector de apps y ábrela de nuevo para aplicar la variante.")
+                .font(.footnote)
+        }
+    }
+}
+
+@available(iOS 27.0, *)
+struct GlobalIsolationView: View {
+    @ObservedObject private var global = GlobalPlayback.shared
+    var body: some View {
+        NavigationStack {
+            Form {
+                LiveConnection()
+                Section("Controles de la prueba") {
+                    Toggle("Epicenter", isOn: Binding(get: { global.controls.enabled }, set: { on in
+                        global.changeLabControls { $0.enabled = on }
+                    }))
+                    Toggle("Headphones", isOn: Binding(get: { global.controls.headphones }, set: { on in
+                        global.changeLabControls { $0.headphones = on }
+                    }))
+                    Text("Intensidad · \(Int(global.controls.intensity)) %")
+                    Slider(value: Binding(get: { global.controls.intensity }, set: { level in
+                        global.changeLabControls { $0.intensity = level }
+                    }), in: 0...100, step: 1)
+                }
+            }.navigationTitle("Tiempo real · Debug")
+        }
+    }
+}
+#endif
 #endif

@@ -1,0 +1,13 @@
+# Temporary in-place diagnostic update for experiment A. Same app container, no extension.
+include:
+  - path: project.yml
+name: EpicenterDSP-Reference-Control
+targets:
+  EpicenterDSP:
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.epicenterdsp.player
+        INFOPLIST_FILE: Global/Host/Info.plist
+        SDKROOT: "${EPICENTER_DEVICE_SDK}"
+        SWIFT_EXEC: "${EPICENTER_SWIFTC}"
+        SWIFT_ENABLE_EXPLICIT_MODULES: NO

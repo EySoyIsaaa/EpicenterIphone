@@ -15,6 +15,28 @@ final class CommercialUpgradeTests: XCTestCase {
         XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([(.airPlay, "EpicenterDSP Global", "unknown")]))
     }
 
+    func testVirtualOrUnidentifiedOutputCannotOpenGateWithAPhysicalPort() {
+        let speaker = (AVAudioSession.Port.builtInSpeaker, "Speaker", "Speaker")
+        for port in ["MediaDeviceExtension", "unknown-future-output"] {
+            XCTAssertNotNil(EpicenterGlobalRoute.outputBlockReason([speaker, (.init(rawValue: port), "Otro", "123")]))
+        }
+        for port in [AVAudioSession.Port.usbAudio, .carAudio, .headphones, .bluetoothA2DP] {
+            XCTAssertNil(EpicenterGlobalRoute.outputBlockReason([(port, "Test", "id")]))
+        }
+        let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]
+        XCTAssertEqual(options.rawValue, 41)
+    }
+
+    func testIsolationVariantsExcludeLocalMedia() {
+        for variant in [RoutingExperiment.prototype, .isolated, .localEngine, .localObservers] {
+            XCTAssertTrue(variant.isolatedLaunch)
+            XCTAssertFalse(variant.usesLocalMedia)
+        }
+        XCTAssertFalse(RoutingExperiment.withoutMedia.isolatedLaunch)
+        XCTAssertFalse(RoutingExperiment.withoutMedia.usesLocalMedia)
+        XCTAssertTrue(RoutingExperiment.unified.usesLocalMedia)
+    }
+
     func testCommercialFavoritesPlaylistsAndHistoryKeepTrackIDs() throws {
         let suite = "build24.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

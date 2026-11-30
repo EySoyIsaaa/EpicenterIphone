@@ -16,6 +16,7 @@ final class RemoteCommandManager {
     private let commandCenter = MPRemoteCommandCenter.shared()
     private var handlers: Handlers?
     private var isRegistered = false
+    var registered: Bool { isRegistered }
     private var remoteRequestCounter = 0
 
     private init() {}

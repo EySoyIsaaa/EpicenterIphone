@@ -22,6 +22,19 @@ jobs:
         run: python3 EpicenterDSP-20/scripts/routing-sdk.py "$(xcrun --sdk iphoneos --show-sdk-path)" | tee "$RUNNER_TEMP/routing-sdk.txt"
       - name: Compile Global for iPhone, unsigned
         run: bash EpicenterDSP-20/scripts/global-device.sh --build
+      - name: Compile Release and verify the temporary extension-free reference control
+        run: |
+          cd EpicenterDSP-20/ios-native
+          xcodebuild -project EpicenterDSP-20-Global.xcodeproj -scheme EpicenterDSP-20 -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/globalRelease" CODE_SIGNING_ALLOWED=NO build
+          test -n "$(find "$RUNNER_TEMP/globalRelease/Build/Products/Release-iphoneos/EpicenterDSP.app" -name '*.appex' -print -quit)"
+          bash ../scripts/global-device.sh --build-control
+          control=$(find ../.dev-build -path '*/Debug-iphoneos/EpicenterDSP.app' -type d | while read -r app; do
+            if [[ -z $(find "$app" -name '*.appex' -print -quit) ]]; then echo "$app"; fi
+          done)
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$control/Info.plist")" = com.epicenterdsp.player
+      - name: Compile the pinned standalone reference
+        run: bash EpicenterDSP-20/scripts/global-device.sh --build-reference
       - name: Verify generated Intel settings for both targets
         working-directory: EpicenterDSP-20/ios-native
         run: |

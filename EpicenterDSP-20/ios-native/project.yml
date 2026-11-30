@@ -68,6 +68,7 @@ targets:
     platform: iOS
     sources:
       - path: IntegrationTests
+      - path: Global/Shared/LocalLink.m
     dependencies:
       - target: EpicenterDSP
     settings:

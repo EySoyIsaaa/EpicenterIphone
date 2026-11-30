@@ -209,6 +209,9 @@ static os_log_t MDPLinkLog(void) {
     _Atomic uint64_t _badSamples;
     _Atomic uint64_t _receivedFrames, _receivedBuffers, _overruns, _underruns, _protocolErrors;
     _Atomic uint64_t _peerEpoch;
+    BOOL _routeAdmission; // Only the receiver queue mutates admission and the discard watermark.
+    _Atomic uint64_t _discardBefore, _routeDiscardedFrames;
+    _Atomic float _packetRMS, _packetPeak;
     uint64_t _renderEpoch;
     BOOL _primed;
 }
@@ -242,11 +245,23 @@ static os_log_t MDPLinkLog(void) {
 - (uint64_t)protocolErrors { return _protocolErrors; }
 - (uint64_t)invalidSamples { return _badSamples; }
 
+- (float)packetRMS { return _packetRMS; }
+- (float)packetPeak { return _packetPeak; }
+- (uint64_t)routeDiscardedFrames { return _routeDiscardedFrames; }
+
+- (void)setRouteAdmission:(BOOL)allowed {
+    dispatch_sync(_q, ^{
+        if (self->_routeAdmission == allowed) return;
+        self->_routeAdmission = allowed;
+        if (!allowed) self->_discardBefore = self->_w;
+    });
+}
+
 + (uint32_t)targetFrames { return 1024; }
 
 - (uint32_t)bufferedFrames {
     uint64_t w = atomic_load_explicit(&_w, memory_order_acquire);
-    uint64_t r = _r;
+    uint64_t r = MAX(atomic_load(&_r), atomic_load(&_discardBefore));
     if (w <= r) return 0;
     uint64_t samples = w - r;
     if (samples > RECV_RING_SAMPLES) samples = RECV_RING_SAMPLES;
@@ -289,6 +304,10 @@ static os_log_t MDPLinkLog(void) {
     _listenFd = fd;
     _rxLen = 0;
     _lastPacketMilliseconds = 0;
+    _routeAdmission = NO;
+    _discardBefore = _w;
+    _packetPeak = _packetRMS = 0;
+    _routeDiscardedFrames = 0;
     _receivedFrames = _receivedBuffers = _underruns = _overruns = _protocolErrors = _badSamples = 0;
     os_log_error(MDPLinkLog(), "receiver listening port=%d", MDP_LINK_PORT);
 
@@ -314,19 +333,33 @@ static os_log_t MDPLinkLog(void) {
     _lastPacketMilliseconds = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
     _receivedFrames += count / 2;
     _receivedBuffers++;
-    const uint32_t freeSamples = globalLinkFreeSamples(w, atomic_load_explicit(&_r, memory_order_acquire), RECV_RING_SAMPLES);
-    if (count > freeSamples) {
-        _overruns += (count - freeSamples) / 2;
-        count = freeSamples;
+    uint32_t accepted = 0;
+    if (_routeAdmission) {
+        accepted = MIN(count, globalLinkFreeSamples(w, atomic_load_explicit(&_r, memory_order_acquire), RECV_RING_SAMPLES));
+        _overruns += (count - accepted) / 2;
+    } else {
+        _routeDiscardedFrames += count / 2;
     }
     uint64_t badBefore = _badSamples;
+    #if DEBUG
+    double squares = 0;
+    float peak = 0;
+    #endif
     for (uint32_t i = 0; i < count; i++) {
         float v;
         memcpy(&v, bytes + (size_t)i * sizeof(float), sizeof(v));
         if (!isfinite(v)) { v = 0.0f; _badSamples++; }
-        _ring[(w + i) % RECV_RING_SAMPLES] = v;
+        #if DEBUG
+        squares += (double)v * v;
+        peak = fmaxf(peak, fabsf(v));
+        #endif
+        if (i < accepted) _ring[(w + i) % RECV_RING_SAMPLES] = v;
     }
-    atomic_store_explicit(&_w, w + count, memory_order_release);
+    #if DEBUG
+    _packetRMS = (float)sqrt(squares / count);
+    _packetPeak = peak;
+    #endif
+    atomic_store_explicit(&_w, w + accepted, memory_order_release);
 
     if (_badSamples > badBefore) {
         static int logged = 0;
@@ -377,6 +410,7 @@ static os_log_t MDPLinkLog(void) {
             setsockopt(c, SOL_SOCKET, SO_RCVBUF, &socketLimit, sizeof(socketLimit));
             int fl = fcntl(c, F_GETFL, 0);
             if (fl < 0 || fcntl(c, F_SETFL, fl | O_NONBLOCK) < 0) { close(c); return; }
+            _discardBefore = _w;
             _peerEpoch++;
             _peerFd = c;
             _rxLen = 0;
@@ -410,12 +444,11 @@ static os_log_t MDPLinkLog(void) {
     uint64_t r = atomic_load_explicit(&_r, memory_order_relaxed);
     const uint64_t epoch = _peerEpoch;
     const uint32_t want = frames * 2;
-    if (epoch != _renderEpoch) {
-        // Drop bytes from the previous source. Await clean PCM from the new connection.
+    const uint64_t floor = MIN(w, atomic_load_explicit(&_discardBefore, memory_order_acquire));
+    if (r < floor || epoch != _renderEpoch) {
         _renderEpoch = epoch;
         _primed = NO;
-        atomic_store_explicit(&_r, w, memory_order_release);
-        r = w;
+        if (floor > r) { _routeDiscardedFrames += (floor - r) / 2; r = floor; }
     }
     if (!_primed) _primed = w - r >= MAX(want, 2048u);
     const uint32_t got = _primed ? (uint32_t)MIN(w - r, want) : 0;

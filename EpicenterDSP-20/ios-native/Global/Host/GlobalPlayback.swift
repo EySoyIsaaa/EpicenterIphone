@@ -41,6 +41,16 @@ final class GlobalPlayback: ObservableObject {
         #endif
     }
 
+    private let variant = RoutingExperiment.active
+    private let sessionOps = AudioSessionOperations.shared
+    private var admitting = false
+    private var peerConnected = false
+    #if DEBUG
+    private var referenceEQ: AVAudioUnitEQ?
+    private var probeLocalEngine: NativeAudioEngine?
+    private var probeObservers: NativeAudioSessionManager?
+    #endif
+    @Published private(set) var controls = DSPConfiguration()
     private var ownsTransport = false
     private var settingsSubscription: AnyCancellable?
     private var appliedSettings: DSPConfiguration?
@@ -57,10 +67,23 @@ final class GlobalPlayback: ObservableObject {
     private var nextRetry = 0.0
 
     private init() {
-        settingsSubscription = AudioService.shared.$dsp
-            .sink { [weak self] _ in
-                Task { @MainActor in self?.applySettings(AudioService.shared.dsp) }
-            }
+        if variant.isolatedLaunch {
+            controls = DSPConfiguration.load(UserDefaults.standard.data(forKey: DSPConfiguration.storageKey))
+                ?? DSPConfiguration.fromGlobalPrototype(UserDefaults.standard.data(forKey: "fusion.global.controls")) ?? DSPConfiguration()
+            #if DEBUG
+            if variant == .localEngine || variant == .localObservers { probeLocalEngine = NativeAudioEngine() }
+            if variant == .localObservers { probeObservers = NativeAudioSessionManager() }
+            #endif
+        } else {
+            controls = AudioService.shared.dsp
+            settingsSubscription = AudioService.shared.$dsp.removeDuplicates()
+                .sink { [weak self] value in
+                    Task { @MainActor in
+                        self?.controls = value
+                        self?.applySettings(value)
+                    }
+                }
+        }
         observe(AVAudioSession.routeChangeNotification) { [weak self] note in
             guard let self, self.armed else { return }
             let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
@@ -115,7 +138,7 @@ final class GlobalPlayback: ObservableObject {
         if !on { stop(); return }
         connectionFailed = false
         interruptionNeedsResume = false
-        if NativePlaybackController.shared.isTransportSuspended {
+        if !variant.isolatedLaunch && NativePlaybackController.shared.isTransportSuspended {
             connectionFailed = true
             sessionStage = "local transport held by PCM experiment"
             #if DEBUG
@@ -153,6 +176,7 @@ final class GlobalPlayback: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         refreshRoute()
+        if variant == .earlySession { tick() }
     }
 
     private func endActivationWindow() {
@@ -168,6 +192,7 @@ final class GlobalPlayback: ObservableObject {
         timer = nil
         stopEngine()
         link.stop()
+        peerConnected = false
         releaseTransport()
         receiving = false
         outputActive = false
@@ -179,7 +204,12 @@ final class GlobalPlayback: ObservableObject {
     }
 
     private func stopEngine() {
+        engine?.mainMixerNode.outputVolume = 0
         processor?.permitsOutput = false
+        if admitting { link.setRouteAdmission(false); admitting = false }
+        #if DEBUG
+        referenceEQ = nil
+        #endif
         engine?.stop()
         engine = nil
         processor = nil
@@ -200,15 +230,22 @@ final class GlobalPlayback: ObservableObject {
         }
         blockReason = nextReason
         safetyBlocked = !nextReason.isEmpty
-        processor?.permitsOutput = ownsTransport && engine?.isRunning == true && !safetyBlocked
+        let allow = ownsTransport && engine?.isRunning == true && !safetyBlocked && link.hasPeer
+        if allow != admitting {
+            if !allow { engine?.mainMixerNode.outputVolume = 0 }
+            processor?.permitsOutput = allow
+            link.setRouteAdmission(allow)
+            if allow { engine?.mainMixerNode.outputVolume = 1 }
+            admitting = allow
+        }
         physicalOutput = outputs.map(\.portName).joined(separator: " · ")
         // Only restore the speaker if it was the actual single output before takeover.
         // Never redirect disconnected headphones to a loudspeaker.
-        if EpicenterGlobalRoute.isSelected, ownsTransport, engine?.isRunning == true,
+        if variant != .prototype, EpicenterGlobalRoute.isSelected, ownsTransport, engine?.isRunning == true,
            lastPhysicalType == .builtInSpeaker, !triedSpeakerRecovery {
             triedSpeakerRecovery = true
             do {
-                try AVAudioSession.sharedInstance().overrideOutputAudioPort(.speaker)
+                try sessionOps.perform("Global.overrideOutputAudioPort(speaker)") { try $0.overrideOutputAudioPort(.speaker) }
                 record("requested previous built-in speaker")
             } catch { rememberFailure(error) }
         }
@@ -219,9 +256,7 @@ final class GlobalPlayback: ObservableObject {
     }
 
     private func rememberPhysical(_ outputs: [AVAudioSessionPortDescription]) {
-        guard !outputs.isEmpty, outputs.allSatisfy({
-            $0.portType != .airPlay && !EpicenterGlobalRoute.matches(name: $0.portName, uid: $0.uid)
-        }) else { return }
+        guard EpicenterGlobalRoute.outputBlockReason(outputs.map { ($0.portType, $0.portName, $0.uid) }) == nil else { return }
         lastPhysicalRoute = ports(outputs)
         lastPhysicalType = outputs.count == 1 ? outputs[0].portType : nil
     }
@@ -236,48 +271,90 @@ final class GlobalPlayback: ObservableObject {
         stopEngine()
         let session = AVAudioSession.sharedInstance()
         sessionStage = "setCategory"
-        try session.setCategory(.playAndRecord, mode: .default,
-            options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
+        try sessionOps.perform("Global.setCategory(playAndRecord)") {
+            try $0.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
+        }
         sessionStage = "setPreferredSampleRate"
-        do { try session.setPreferredSampleRate(48000) } catch { rememberFailure(error) }
+        do { try sessionOps.perform("Global.setPreferredSampleRate(48000)") { try $0.setPreferredSampleRate(48000) } } catch { rememberFailure(error) }
         sessionStage = "setPreferredIOBufferDuration"
-        do { try session.setPreferredIOBufferDuration(0.005) } catch { rememberFailure(error) }
+        do { try sessionOps.perform("Global.setPreferredIOBufferDuration(0.005)") { try $0.setPreferredIOBufferDuration(0.005) } } catch { rememberFailure(error) }
         sessionStage = "setActive"
-        try session.setActive(true)
+        try sessionOps.perform("Global.setActive(true)") { try $0.setActive(true) }
         sessionActivation = "setActive(true) succeeded"
         sessionStage = "active"
         if let builtin = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
             sessionStage = "setPreferredInput"
-            do { try session.setPreferredInput(builtin) } catch { rememberFailure(error) }
+            do { try sessionOps.perform("Global.setPreferredInput(builtInMic)") { try $0.setPreferredInput(builtin) } } catch { rememberFailure(error) }
         }
 
         sessionStage = "prepare audio graph"
         let graph = AVAudioEngine()
         let source = GlobalAudio()
-        let effects = EpicenterEffectsGraph()
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2) else {
             throw CocoaError(.featureUnsupported)
         }
         graph.attach(source.source)
-        effects.attach(to: graph)
-        effects.connect(source.source, to: graph, format: format)
-        self.effects = effects
+        #if DEBUG
+        if variant == .prototype {
+            let eq = AVAudioUnitEQ(numberOfBands: EpicenterEqualizer.frequencies.count)
+            for (band, frequency) in zip(eq.bands, EpicenterEqualizer.frequencies) {
+                band.filterType = .parametric
+                band.frequency = frequency
+                band.bandwidth = 1.0 / 3.0
+                band.bypass = false
+            }
+            let limiter = AVAudioUnitEffect(audioComponentDescription: AudioComponentDescription(
+                componentType: kAudioUnitType_Effect, componentSubType: kAudioUnitSubType_PeakLimiter,
+                componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0))
+            graph.attach(eq)
+            graph.attach(limiter)
+            graph.connect(source.source, to: eq, format: format)
+            graph.connect(eq, to: limiter, format: format)
+            graph.connect(limiter, to: graph.mainMixerNode, format: format)
+            referenceEQ = eq
+        } else {
+            connectEffects(source, graph, format)
+        }
+        #else
+        connectEffects(source, graph, format)
+        #endif
         processor = source
-        applySettings(AudioService.shared.dsp)
+        if variant != .prototype { applySettings(controls) }
+        graph.mainMixerNode.outputVolume = 0
         graph.prepare()
         // AVAudioEngine negotiates the device rate at the physical output.
         sessionStage = "AVAudioEngine.start"
         try graph.start()
         sessionStage = "running"
         engine = graph
+        if variant == .prototype { applySettings(controls) }
         refreshRoute()
     }
 
+    private func connectEffects(_ source: GlobalAudio, _ graph: AVAudioEngine, _ format: AVAudioFormat) {
+        let effects = EpicenterEffectsGraph()
+        effects.attach(to: graph)
+        effects.connect(source.source, to: graph, format: format)
+        self.effects = effects
+    }
+
     private func applySettings(_ configuration: DSPConfiguration) {
-        guard let processor, let effects, configuration != appliedSettings else { return }
+        guard let processor, configuration != appliedSettings else { return }
         processor.configure(enabled: configuration.enabled, headphones: configuration.headphones,
             intensity: Float(configuration.intensity), sweep: Float(configuration.sweep),
             width: Float(configuration.width), balance: Float(configuration.balance), volume: Float(configuration.volume))
+        #if DEBUG
+        if let eq = referenceEQ {
+            let active = configuration.enabled && configuration.eqEnabled
+            let gains = configuration.bands.map(Float.init)
+            eq.bypass = !active
+            for (band, gain) in zip(eq.bands, gains) { band.gain = active ? gain : 0 }
+            eq.globalGain = active ? (configuration.preamp == 0 ? -EpicenterEqualizer.headroom(for: gains) : Float(configuration.preamp)) : 0
+            appliedSettings = configuration
+            return
+        }
+        #endif
+        guard let effects else { return }
         if appliedSettings?.eqEnabled != configuration.eqEnabled || appliedSettings?.bands != configuration.bands {
             effects.applyEQ(enabled: configuration.eqEnabled, gains: configuration.bands.map(Float.init))
         }
@@ -296,7 +373,8 @@ final class GlobalPlayback: ObservableObject {
     private func holdTransport() {
         guard !ownsTransport else { return }
         ownsTransport = true
-        record("Local → Global")
+        record("Global acquired transport")
+        guard !variant.isolatedLaunch else { return }
         AudioService.shared.setLocalFeedbackEnabled(false)
         NativePlaybackController.shared.setSourceSuspended(true, handoffToGlobal: true)
     }
@@ -307,11 +385,12 @@ final class GlobalPlayback: ObservableObject {
         record("Global → Local")
         sessionStage = "deactivate"
         do {
-            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            try sessionOps.perform("Global.setActive(false)") { try $0.setActive(false, options: .notifyOthersOnDeactivation) }
             sessionActivation = "setActive(false) succeeded"
             sessionStage = "released"
         } catch { rememberFailure(error) }
         triedSpeakerRecovery = false
+        guard !variant.isolatedLaunch else { return }
         NativePlaybackController.shared.setSourceSuspended(false)
         AudioService.shared.setLocalFeedbackEnabled(true)
     }
@@ -321,7 +400,12 @@ final class GlobalPlayback: ObservableObject {
         #if DEBUG
         defer { updateDiagnostics() }
         #endif
-        if !link.hasPeer, ownsTransport {
+        let connected = link.hasPeer
+        if connected != peerConnected {
+            record(connected ? "peer connected" : "peer disconnected")
+            peerConnected = connected
+        }
+        if !connected, ownsTransport, variant != .earlySession {
             connectionFailed = false
             lastPCMTime = -Double.infinity
             stopEngine()
@@ -336,7 +420,7 @@ final class GlobalPlayback: ObservableObject {
             lastPCMTime = now
         }
         receiving = link.hasPeer && now - lastPCMTime < 0.75
-        if link.hasPeer, engine?.isRunning != true, now >= nextRetry {
+        if connected || variant == .earlySession, engine?.isRunning != true, now >= nextRetry {
             nextRetry = now + 1
             holdTransport()
             do { try startEngine(); connectionFailed = false }
@@ -365,6 +449,14 @@ final class GlobalPlayback: ObservableObject {
     }
 
     #if DEBUG
+    func changeLabControls(_ update: (inout DSPConfiguration) -> Void) {
+        guard variant.isolatedLaunch else { return }
+        var value = controls
+        update(&value)
+        controls = value
+        applySettings(value)
+    }
+
     var diagnosticText: String {
         stats.keys.sorted().map { "\($0): \(stats[$0]!)" }.joined(separator: "\n")
     }
@@ -389,7 +481,19 @@ final class GlobalPlayback: ObservableObject {
         values["interrupted"] = interrupted
         values["transportOwner"] = ownsTransport ? "Global" : "Local"
         values["engineRunning"] = engine?.isRunning == true
-        values["local"] = NativePlaybackController.shared.localTransportDescription
+        values["variant"] = variant.rawValue
+        values["routeSharingPolicy"] = AVAudioSession.sharedInstance().routeSharingPolicy.rawValue
+        values["sessionCalls"] = sessionOps.history
+        values["packetRMSBeforeGate"] = link.packetRMS
+        values["packetPeakBeforeGate"] = link.packetPeak
+        values["routeDiscardedFrames"] = link.routeDiscardedFrames
+        if variant.isolatedLaunch {
+            values["local"] = probeLocalEngine == nil ? "not initialized" : "engine prepared only"
+            values["localMedia"] = "not initialized; observers=\(probeObservers != nil)"
+        } else {
+            values["local"] = NativePlaybackController.shared.localTransportDescription
+            values["localMedia"] = NativePlaybackController.shared.mediaDescription
+        }
         values["lastPhysical"] = lastPhysicalRoute
         values["status"] = status
         values["routeGate"] = blockReason.isEmpty ? "clear" : blockReason

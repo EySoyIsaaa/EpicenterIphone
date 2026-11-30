@@ -30,20 +30,20 @@ final class NativeAudioSessionManager: NSObject {
     }
 
     func configureForPlayback() throws {
-        try session.setCategory(.playback, mode: .default, options: [])
+        try AudioSessionOperations.shared.perform("Local.setCategory(playback)") { try $0.setCategory(.playback, mode: .default, options: []) }
     }
 
     func activate() throws {
         try configureForPlayback()
         guard !isActive else { return }
-        try session.setActive(true)
+        try AudioSessionOperations.shared.perform("Local.setActive(true)") { try $0.setActive(true) }
         isActive = true
     }
 
     func deactivateIfPossible(keepActiveForQueue: Bool = false) {
         guard isActive, !keepActiveForQueue else { return }
         do {
-            try session.setActive(false, options: [.notifyOthersOnDeactivation])
+            try AudioSessionOperations.shared.perform("Local.setActive(false)") { try $0.setActive(false, options: [.notifyOthersOnDeactivation]) }
             isActive = false
         } catch {
             NSLog("NativeAudioSessionManager deactivate failed: \(error.localizedDescription)")

@@ -334,8 +334,6 @@ static os_log_t MDPLinkLog(void) {
 - (void)writeSamples:(const uint8_t *)bytes count:(uint32_t)count {
     uint64_t w = atomic_load_explicit(&_w, memory_order_relaxed);
     _lastPacketMilliseconds = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
-    _receivedFrames += count / 2;
-    _receivedBuffers++;
     uint32_t accepted = 0;
     if (_routeAdmission) {
         accepted = MIN(count, globalLinkFreeSamples(w, atomic_load_explicit(&_r, memory_order_acquire), RECV_RING_SAMPLES));
@@ -364,6 +362,9 @@ static os_log_t MDPLinkLog(void) {
     if (peak > 0) _nonzeroPackets++;
     #endif
     atomic_store_explicit(&_w, w + accepted, memory_order_release);
+    _receivedBuffers++;
+    // Publish the completed packet after its measurements and admitted samples.
+    _receivedFrames += count / 2;
 
     if (_badSamples > badBefore) {
         static int logged = 0;

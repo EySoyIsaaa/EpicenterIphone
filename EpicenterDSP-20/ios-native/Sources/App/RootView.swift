@@ -102,6 +102,20 @@ struct RootView: View {
                     do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
                 }
             }
+            #if DEBUG
+            .overlay(alignment: .topLeading) {
+                // UI-test probe (launch argument only): proves that launching and visiting
+                // the six tabs never creates the Local engine (build 26, Global First).
+                if ProcessInfo.processInfo.arguments.contains("-epicenter-lifecycle-probe") {
+                    TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                        Text(verbatim: "local=\(AudioService.shared.localEngineCreated)")
+                            .font(.system(size: 6)).opacity(0.05)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("debug.localEngine")
+                    }
+                }
+            }
+            #endif
             .onReceive(AudioService.shared.$localNotice) { localNotice = $0 }
             .alert(L("Audio en uso", "Audio in use"), isPresented: Binding(
                 get: { localNotice != nil },

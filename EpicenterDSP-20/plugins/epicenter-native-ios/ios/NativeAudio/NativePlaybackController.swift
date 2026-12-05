@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 final class NativePlaybackController {
@@ -36,6 +37,24 @@ final class NativePlaybackController {
     private var didFadeOutForCurrentTrack = false
 
     var eventEmitter: ((String, [String: Any]) -> Void)?
+
+    /// Analysis and cache used by AutoEQ / AutoEpicenter. Injectable so the decision logic
+    /// can be tested deterministically (no real analysis time, no shared cache). Set it
+    /// before the first track is loaded.
+    struct AutoAnalysisDependencies {
+        var analyzeWindows: (AVAudioPCMBuffer) -> NativeAudioAnalysis?
+        var analyzeFile: (URL) -> NativeAudioAnalysis?
+        var cached: (String) -> NativeAudioAnalysis?
+        var save: (NativeAudioAnalysis, String) -> Void
+
+        static let live = AutoAnalysisDependencies(
+            analyzeWindows: { EpicenterAutoEQAnalyzer.analyze(sampledWindows: $0) },
+            analyzeFile: { EpicenterAutoEQAnalyzer.analyze(fileURL: $0) },
+            cached: { AutoEQStore.shared.analysis(forStableId: $0) },
+            save: { AutoEQStore.shared.save(analysis: $0, forStableId: $1) }
+        )
+    }
+    var autoAnalysis = AutoAnalysisDependencies.live
 
     init(repository: NativeTrackRepository = NativeTrackRepository()) {
         self.repository = repository
@@ -815,7 +834,8 @@ final class NativePlaybackController {
               let snapshot = engine.analysisTrackSnapshot() else { return }
         let stableId = snapshot.stableId
 
-        if !forceRefresh, let cached = AutoEQStore.shared.analysis(forStableId: stableId), cached.isValid {
+        let dependencies = autoAnalysis
+        if !forceRefresh, let cached = dependencies.cached(stableId), cached.isValid {
             applyAutomaticAdjustments(analysis: cached, stableId: stableId, cached: true)
             return
         }
@@ -830,9 +850,9 @@ final class NativePlaybackController {
             let started = ProcessInfo.processInfo.systemUptime
             let analysis: NativeAudioAnalysis?
             if let windows = windows {
-                analysis = EpicenterAutoEQAnalyzer.analyze(sampledWindows: windows)
+                analysis = dependencies.analyzeWindows(windows)
             } else {
-                analysis = EpicenterAutoEQAnalyzer.analyze(fileURL: snapshot.fileURL)
+                analysis = dependencies.analyzeFile(snapshot.fileURL)
             }
             let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
             print("[AutoEQ] analysis complete valid=\(analysis?.isValid == true) source=\(windows == nil ? "file" : "decoded") elapsedMs=\(elapsed) stableId=\(stableId)")
@@ -847,7 +867,7 @@ final class NativePlaybackController {
                     }
                     return
                 }
-                AutoEQStore.shared.save(analysis: analysis, forStableId: stableId)
+                dependencies.save(analysis, stableId)
                 // Re-check both switches here: the user may have disabled one while
                 // the analysis was running. A late result must never reapply it.
                 self.applyAutomaticAdjustments(analysis: analysis, stableId: stableId, cached: false)

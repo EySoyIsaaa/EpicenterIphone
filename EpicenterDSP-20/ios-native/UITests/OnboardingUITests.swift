@@ -1,6 +1,16 @@
 import XCTest
 
 final class OnboardingUITests: XCTestCase {
+    /// Existence is not enough after a relaunch: the splash overlay keeps the tab bar
+    /// non-hittable for a moment, so a tap could land on the splash and be lost.
+    private func waitHittable(_ element: XCUIElement, timeout: TimeInterval = 15,
+                              file: StaticString = #filePath, line: UInt = #line) {
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"),
+                                              object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: timeout), .completed,
+                       "\(element) never became hittable", file: file, line: line)
+    }
+
     func testVersion20TutorialAppearsOnce() {
         let app = XCUIApplication()
         app.launchArguments = ["-epicenter.tour.20.seen", "NO"]
@@ -18,10 +28,12 @@ final class OnboardingUITests: XCTestCase {
         app.terminate()
         app.launchArguments = []
         app.launch()
-        XCTAssertTrue(epicenterTab.waitForExistence(timeout: 15))
+        waitHittable(epicenterTab)
         XCTAssertFalse(button.exists)
         #if targetEnvironment(simulator)
-        app.buttons["tab.live"].tap()
+        let liveTab = app.buttons["tab.live"]
+        waitHittable(liveTab)
+        liveTab.tap()
         let unavailable = app.descendants(matching: .any)
             .matching(identifier: "epicenter.live.unavailable").firstMatch
         XCTAssertTrue(unavailable.waitForExistence(timeout: 8))

@@ -1,0 +1,17 @@
+# Xcode Cloud: misma app que project-global.yml (Global, MediaDevice, extensión, DSP,
+# entitlements, firma automática), con el SDK y la toolchain oficiales de Xcode 27.2.
+# Sin SDKROOT/SWIFT_EXEC personalizados ni rutas absolutas.
+#
+# Lo genera ci_scripts/ci_post_clone.sh solo dentro de Xcode Cloud. El nombre coincide con
+# la ruta que ya usa el flujo de Xcode Cloud (EpicenterDSP-20/ios-native/
+# EpicenterDSP-20-Global-Intel.xcodeproj). En el Mac Intel con Overtime se sigue usando
+# project-global-intel.yml mediante scripts/global-device.sh, sin cambios.
+include:
+  - path: project-global.yml
+
+name: EpicenterDSP-20-Global-Intel
+
+settings:
+  base:
+    # Equipo de Xcode Cloud (CI_TEAM_ID) que exporta ci_post_clone.sh; no se guarda en git.
+    DEVELOPMENT_TEAM: "${EPICENTER_CLOUD_TEAM}"

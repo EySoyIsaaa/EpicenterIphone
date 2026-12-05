@@ -16,7 +16,7 @@ configs:
 settings:
   base:
     MARKETING_VERSION: "20.0"
-    CURRENT_PROJECT_VERSION: "27"
+    CURRENT_PROJECT_VERSION: "28"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_LANGUAGE: es
     # DEVELOPMENT_TEAM: XXXXXXXXXX   # opcional: pon tu Team ID o selecciona el equipo en Xcode

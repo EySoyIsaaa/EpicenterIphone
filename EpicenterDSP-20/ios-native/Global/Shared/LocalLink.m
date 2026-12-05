@@ -1,6 +1,8 @@
 // Adapted from ios27-media-device-passthrough by nemut.ai (MIT-0). See LICENSE-MIT-0.
 #import "LocalLink.h"
 #import "GlobalLinkFormat.h"
+#import "GlobalLinkRecovery.h"
+#import <time.h>
 #import <sys/socket.h>
 #import <netinet/in.h>
 #import <netinet/tcp.h>
@@ -213,8 +215,13 @@ static os_log_t MDPLinkLog(void) {
     _Atomic uint64_t _discardBefore, _routeDiscardedFrames;
     _Atomic uint64_t _nonzeroPackets;
     _Atomic float _packetRMS, _packetPeak;
-    uint64_t _renderEpoch;
-    BOOL _primed;
+    GlobalLinkReader _reader;        // render thread only
+    _Atomic bool _softRecovery;
+    // Build 26 transport instrumentation (counters only; written by one thread each).
+    _Atomic uint64_t _partialUnderruns, _reprimes;
+    _Atomic uint32_t _lowWaterFrames;         // render thread; UINT32_MAX = not measured
+    uint64_t _lastPacketNanos;                // receiver queue only
+    _Atomic uint64_t _maxReceiveGapMicros, _receiveGapsOver20ms, _peerConnections;
 }
 
 + (MDPLinkReceiver *)shared {
@@ -231,6 +238,8 @@ static os_log_t MDPLinkLog(void) {
         _q = dispatch_queue_create("com.epicenterdsp.player.fusiondev.global.link.recv", DISPATCH_QUEUE_SERIAL);
         _ring = calloc(RECV_RING_SAMPLES, sizeof(float));
         _rxBuf = calloc(1, RX_BUF_BYTES);
+        _softRecovery = true;
+        _lowWaterFrames = UINT32_MAX;
     }
     return self;
 }
@@ -250,6 +259,14 @@ static os_log_t MDPLinkLog(void) {
 - (float)packetRMS { return _packetRMS; }
 - (float)packetPeak { return _packetPeak; }
 - (uint64_t)routeDiscardedFrames { return _routeDiscardedFrames; }
+- (BOOL)softUnderrunRecovery { return atomic_load_explicit(&_softRecovery, memory_order_relaxed); }
+- (void)setSoftUnderrunRecovery:(BOOL)enabled { atomic_store_explicit(&_softRecovery, enabled, memory_order_relaxed); }
+- (uint64_t)partialUnderruns { return _partialUnderruns; }
+- (uint64_t)reprimes { return _reprimes; }
+- (int64_t)lowWaterFrames { const uint32_t v = _lowWaterFrames; return v == UINT32_MAX ? -1 : (int64_t)v; }
+- (uint64_t)maxReceiveGapMicroseconds { return _maxReceiveGapMicros; }
+- (uint64_t)receiveGapsOver20ms { return _receiveGapsOver20ms; }
+- (uint64_t)peerConnections { return _peerConnections; }
 
 - (void)setRouteAdmission:(BOOL)allowed {
     dispatch_sync(_q, ^{
@@ -312,6 +329,9 @@ static os_log_t MDPLinkLog(void) {
     _packetPeak = _packetRMS = 0;
     _routeDiscardedFrames = 0;
     _receivedFrames = _receivedBuffers = _underruns = _overruns = _protocolErrors = _badSamples = 0;
+    _partialUnderruns = _reprimes = _maxReceiveGapMicros = _receiveGapsOver20ms = _peerConnections = 0;
+    _lowWaterFrames = UINT32_MAX;
+    _lastPacketNanos = 0;
     os_log_error(MDPLinkLog(), "receiver listening port=%d", MDP_LINK_PORT);
 
     _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _q);
@@ -334,6 +354,14 @@ static os_log_t MDPLinkLog(void) {
 - (void)writeSamples:(const uint8_t *)bytes count:(uint32_t)count {
     uint64_t w = atomic_load_explicit(&_w, memory_order_relaxed);
     _lastPacketMilliseconds = (uint64_t)(NSDate.date.timeIntervalSince1970 * 1000.0);
+    // Delivery jitter of the extension → host link (includes the 5 ms pump period).
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (_lastPacketNanos) {
+        const uint64_t gap = (now - _lastPacketNanos) / 1000;
+        if (gap > _maxReceiveGapMicros) _maxReceiveGapMicros = gap;
+        if (gap > 20000) _receiveGapsOver20ms++;
+    }
+    _lastPacketNanos = now;
     uint32_t accepted = 0;
     if (_routeAdmission) {
         accepted = MIN(count, globalLinkFreeSamples(w, atomic_load_explicit(&_r, memory_order_acquire), RECV_RING_SAMPLES));
@@ -342,7 +370,7 @@ static os_log_t MDPLinkLog(void) {
         _routeDiscardedFrames += count / 2;
     }
     uint64_t badBefore = _badSamples;
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     double squares = 0;
     float peak = 0;
     #endif
@@ -350,13 +378,13 @@ static os_log_t MDPLinkLog(void) {
         float v;
         memcpy(&v, bytes + (size_t)i * sizeof(float), sizeof(v));
         if (!isfinite(v)) { v = 0.0f; _badSamples++; }
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         squares += (double)v * v;
         peak = fmaxf(peak, fabsf(v));
         #endif
         if (i < accepted) _ring[(w + i) % RECV_RING_SAMPLES] = v;
     }
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     _packetRMS = (float)sqrt(squares / count);
     _packetPeak = peak;
     if (peak > 0) _nonzeroPackets++;
@@ -419,6 +447,8 @@ static os_log_t MDPLinkLog(void) {
             _peerEpoch++;
             _peerFd = c;
             _rxLen = 0;
+            _lastPacketNanos = 0;
+            _peerConnections++;
             os_log_error(MDPLinkLog(), "peer connected");
         }
         return;
@@ -448,23 +478,17 @@ static os_log_t MDPLinkLog(void) {
     const uint64_t w = atomic_load_explicit(&_w, memory_order_acquire);
     uint64_t r = atomic_load_explicit(&_r, memory_order_relaxed);
     const uint64_t epoch = _peerEpoch;
-    const uint32_t want = frames * 2;
-    const uint64_t floor = MIN(w, atomic_load_explicit(&_discardBefore, memory_order_acquire));
-    if (r < floor || epoch != _renderEpoch) {
-        _renderEpoch = epoch;
-        _primed = NO;
-        if (floor > r) { _routeDiscardedFrames += (floor - r) / 2; r = floor; }
-    }
-    if (!_primed) _primed = w - r >= MAX(want, 2048u);
-    const uint32_t got = _primed ? (uint32_t)MIN(w - r, want) : 0;
-    if (got < want && _primed) {
-        _underruns++;
-        _primed = NO;
-    }
-    for (uint32_t i = 0; i < got; i++) out[i] = _ring[(r + i) % RECV_RING_SAMPLES];
-    for (uint32_t i = got; i < want; i++) out[i] = 0;
-    atomic_store_explicit(&_r, r + got, memory_order_release);
-    return got / 2;
+    const uint64_t previousEpoch = _reader.renderEpoch;
+    const GlobalLinkReadResult result = globalLinkRead(&_reader, _ring, RECV_RING_SAMPLES, w, &r,
+        atomic_load_explicit(&_discardBefore, memory_order_acquire), epoch, out, frames,
+        atomic_load_explicit(&_softRecovery, memory_order_relaxed));
+    if (result.discardedFrames) _routeDiscardedFrames += result.discardedFrames;
+    if (result.underrun) { _underruns++; if (result.partial) _partialUnderruns++; }
+    if (result.reprimed) _reprimes++;
+    if (epoch != previousEpoch) _lowWaterFrames = UINT32_MAX;
+    if (_reader.primed && result.levelFrames < _lowWaterFrames) _lowWaterFrames = result.levelFrames;
+    atomic_store_explicit(&_r, r, memory_order_release);
+    return result.frames;
 }
 
 @end

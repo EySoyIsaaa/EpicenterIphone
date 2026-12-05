@@ -33,6 +33,16 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) float packetRMS;
 @property (nonatomic, readonly) float packetPeak;
 - (void)setRouteAdmission:(BOOL)allowed;
+/// Build 26: fade the tail before an underrun gap and the head after the re-prime
+/// (GlobalLinkRecovery.h). Default YES; NO reproduces build 25's hard cut / hard re-entry.
+@property (atomic) BOOL softUnderrunRecovery;
+@property (nonatomic, readonly) uint64_t partialUnderruns;
+@property (nonatomic, readonly) uint64_t reprimes;
+/// Lowest buffered level seen while primed since the peer connected; -1 = not measured.
+@property (nonatomic, readonly) int64_t lowWaterFrames;
+@property (nonatomic, readonly) uint64_t maxReceiveGapMicroseconds;
+@property (nonatomic, readonly) uint64_t receiveGapsOver20ms;
+@property (nonatomic, readonly) uint64_t peerConnections;
 
 @property (class, nonatomic, readonly) uint32_t targetFrames;
 - (BOOL)start;

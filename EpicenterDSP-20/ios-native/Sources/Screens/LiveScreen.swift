@@ -114,6 +114,7 @@ private struct LiveConnection: View {
 private struct HandoffRecipePicker: View {
     @AppStorage(HandoffRecipe.variantKey) private var variant = HandoffRecipe.Variant.stopMediaDeactivate.rawValue
     @AppStorage(HandoffRecipe.speakerOverrideKey) private var speakerOverride = true
+    @AppStorage(TransportTuning.softUnderrunKey) private var softUnderrun = true
     @ObservedObject private var coordinator = AudioRouteCoordinator.shared
     var body: some View {
         Picker("Receta de traspaso Local → Global", selection: $variant) {
@@ -122,13 +123,14 @@ private struct HandoffRecipePicker: View {
             }
         }
         Toggle("Forzar altavoz si la ruta es el dispositivo virtual", isOn: $speakerOverride)
+        Toggle("Recuperación suave de underruns (apagado = build 25)", isOn: $softUnderrun)
         Text(verbatim: "Fase: \(coordinator.phase.rawValue) · receta: \(coordinator.recipe.summary)")
             .font(.caption.monospaced())
             .accessibilityIdentifier("epicenter.live.coordinator")
         if !coordinator.handoffReport.isEmpty {
             Text(verbatim: "Traspaso: " + coordinator.handoffReport).font(.caption.monospaced())
         }
-        Text("Desactiva y vuelve a activar Global para aplicar otra receta.").font(.footnote)
+        Text("Desactiva y vuelve a activar Global para aplicar otra receta o el modo de underrun.").font(.footnote)
     }
 }
 

@@ -3,6 +3,7 @@
 #import "../Shared/GlobalLinkFormat.h"
 #include "../../../fusion/pcm/PCMExperiment.hpp"
 #include <algorithm>
+#include <mach/mach_time.h>
 #include <cmath>
 #include <memory>
 
@@ -20,6 +21,14 @@ struct RenderState {
     uint64_t observedGeneration = 0;
     uint32_t fadeFrame = 0;
     std::atomic<uint64_t> renderedFrames{0};
+    // Build 26 render-callback timing (DEBUG/Lab only): the gap between callbacks against
+    // the duration of the previous callback's frames reveals scheduling stalls.
+    double ticksToMicros = 0;
+    uint64_t lastCallbackTicks = 0;
+    uint32_t lastCallbackFrames = 0;
+    std::atomic<uint64_t> maxCallbackGapMicros{0};
+    std::atomic<uint64_t> lateCallbacks{0};
+    std::atomic<uint64_t> callbacks{0};
     std::array<float, framesPerSlice * 2> interleaved{};
 };
 }
@@ -34,6 +43,9 @@ struct RenderState {
     if (!self) return nil;
     _state = std::make_shared<RenderState>();
     _state->processor.prepare(GLOBAL_LINK_RATE, GLOBAL_LINK_CHANNELS);
+    mach_timebase_info_data_t timebase;
+    mach_timebase_info(&timebase);
+    _state->ticksToMicros = static_cast<double>(timebase.numer) / timebase.denom / 1000.0;
     auto state = _state;
     MDPLinkReceiver *receiver = MDPLinkReceiver.shared;
     AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:GLOBAL_LINK_RATE channels:GLOBAL_LINK_CHANNELS];
@@ -43,6 +55,19 @@ struct RenderState {
         auto *left = static_cast<float *>(output->mBuffers[0].mData);
         auto *right = static_cast<float *>(output->mBuffers[1].mData);
         if (!left || !right) return kAudio_ParamError;
+        if constexpr (trackMetrics) {
+            const uint64_t now = mach_absolute_time();
+            if (state->lastCallbackTicks) {
+                const auto gap = static_cast<uint64_t>((now - state->lastCallbackTicks) * state->ticksToMicros);
+                const uint64_t expected = uint64_t(state->lastCallbackFrames) * 1000000u / GLOBAL_LINK_RATE;
+                if (gap > state->maxCallbackGapMicros.load(std::memory_order_relaxed))
+                    state->maxCallbackGapMicros.store(gap, std::memory_order_relaxed);
+                if (expected && gap > 2 * expected) state->lateCallbacks.fetch_add(1, std::memory_order_relaxed);
+            }
+            state->lastCallbackTicks = now;
+            state->lastCallbackFrames = frames;
+            state->callbacks.fetch_add(1, std::memory_order_relaxed);
+        }
         const bool enabled = state->permitsOutput.load(std::memory_order_relaxed) && receiver.hasPeer;
         const auto generation = state->gateGeneration.load(std::memory_order_acquire);
         if (state->observedGeneration != generation) {
@@ -102,7 +127,10 @@ struct RenderState {
         @"inputPeak": @(m.inputPeak), @"outputPeak": @(m.outputPeak), @"ceilingReduction": @(ceilingReduction),
         @"inputBass": @(m.inputBassPower), @"outputBass": @(m.outputBassPower), @"clipped": @(m.clippedSamples),
         @"lastUS": @(m.lastMicroseconds), @"peakUS": @(m.peakMicroseconds), @"meterDrops": @(m.droppedFrames),
-        @"synth": @(m.synthEnvelope), @"gate": @(m.gateEnvelope), @"bands": bands
+        @"synth": @(m.synthEnvelope), @"gate": @(m.gateEnvelope), @"bands": bands,
+        @"callbacks": @(_state->callbacks.load(std::memory_order_relaxed)),
+        @"callbackMaxGapUS": @(_state->maxCallbackGapMicros.load(std::memory_order_relaxed)),
+        @"lateCallbacks": @(_state->lateCallbacks.load(std::memory_order_relaxed))
     };
 }
 @end

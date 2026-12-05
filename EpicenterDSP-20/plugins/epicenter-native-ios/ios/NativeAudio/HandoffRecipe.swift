@@ -87,3 +87,20 @@ struct HandoffRecipe: Equatable, Codable {
         "at=\(atArm ? "arm" : "peer") speakerOverride=\(speakerOverride ? 1 : 0)"
     }
 }
+
+/// Build 26 transport options that are compared one at a time (BUILD26_EXPERIMENTS.md).
+/// Release uses the candidate values; Debug/Lab can switch them from the Live diagnostics.
+enum TransportTuning {
+    static let softUnderrunKey = "epicenter.lab.softUnderrun"
+
+    /// Soft edges on PCM link underruns (fade-out before the gap, fade-in after re-prime).
+    /// Off reproduces build 25's hard cut and hard re-entry exactly.
+    static var softUnderrunRecovery: Bool {
+        #if DEBUG || EPICENTER_LAB
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: softUnderrunKey) == nil ? true : defaults.bool(forKey: softUnderrunKey)
+        #else
+        return true
+        #endif
+    }
+}

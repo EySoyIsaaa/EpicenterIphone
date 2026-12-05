@@ -32,6 +32,12 @@ final class GlobalPlayback: ObservableObject {
     private var sessionActivation = "not requested"
     private var lastFailure = ""
     private var routeEvents: [String] = []
+    /// Event counters since the last arm (route changes, interruptions, engine starts…).
+    private var counters: [String: Int] = [:]
+    /// Producer/consumer clock comparison while output is active: frames received from
+    /// the extension vs frames rendered by the host graph over the same wall time.
+    private var driftBaseline: (time: Double, received: UInt64, rendered: UInt64)?
+    private func count(_ event: String) { counters[event, default: 0] += 1 }
 
     private func record(_ message: String) {
         logger.info("\(message, privacy: .private)")
@@ -93,6 +99,7 @@ final class GlobalPlayback: ObservableObject {
             guard let self, self.armed else { return }
             let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
             if let previous { self.rememberPhysical(previous.outputs) }
+            self.count("routeChanges")
             let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             self.record("routeChange reason=\(reason.map { String($0) } ?? "?") previous=\(self.ports(previous?.outputs ?? [])) current=\(self.ports(AVAudioSession.sharedInstance().currentRoute.outputs))")
             self.refreshRoute()
@@ -107,6 +114,7 @@ final class GlobalPlayback: ObservableObject {
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             if type == .began {
+                self.count("interruptions")
                 self.coordinator.globalInterrupted()
                 self.sessionActivation = "interrupted"
                 self.record("interruption began")
@@ -125,6 +133,7 @@ final class GlobalPlayback: ObservableObject {
         }
         observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in
             guard let self, self.armed else { return }
+            self.count("mediaServicesResets")
             self.stopEngine()
             // Every session epoch is invalid now; the next peer tick claims a fresh one.
             self.ownsTransport = false
@@ -158,6 +167,8 @@ final class GlobalPlayback: ObservableObject {
         }
         lastFailure = ""
         routeEvents.removeAll()
+        counters.removeAll()
+        driftBaseline = nil
         lastPhysicalRoute = "—"
         lastPhysicalType = nil
         triedSpeakerRecovery = false
@@ -179,7 +190,8 @@ final class GlobalPlayback: ObservableObject {
             sessionStage = "arm rejected: \(coordinator.handoffReport)"
             return
         }
-        record("arm · \(coordinator.handoffReport)")
+        link.softUnderrunRecovery = TransportTuning.softUnderrunRecovery
+        record("arm · \(coordinator.handoffReport) · softUnderrun=\(link.softUnderrunRecovery)")
         lastReceived = 0
         lastPCMTime = -Double.infinity
         nextRetry = 0
@@ -238,6 +250,7 @@ final class GlobalPlayback: ObservableObject {
         rendered = 0
         lastRenderTime = -Double.infinity
         outputActive = false
+        driftBaseline = nil
     }
 
     private func refreshRoute() {
@@ -483,6 +496,7 @@ final class GlobalPlayback: ObservableObject {
                 status = "La sesión de audio no está disponible"
                 return
             }
+            count("engineStarts")
             do { try startEngine(); connectionFailed = false }
             catch {
                 rememberFailure(error)
@@ -499,6 +513,8 @@ final class GlobalPlayback: ObservableObject {
             lastRenderTime = now
         }
         outputActive = receiving && !safetyBlocked && now - lastRenderTime < 0.75
+        if !outputActive { driftBaseline = nil }
+        else if driftBaseline == nil { driftBaseline = (now, link.receivedFrames, rendered) }
         if outputActive {
             status = "PCM recibido · salida activa"
             endActivationWindow()
@@ -570,6 +586,25 @@ final class GlobalPlayback: ObservableObject {
         values["overruns"] = link.overruns
         values["underruns"] = link.underruns
         values["protocolErrors"] = link.protocolErrors
+        values["partialUnderruns"] = link.partialUnderruns
+        values["reprimes"] = link.reprimes
+        values["softUnderrunRecovery"] = link.softUnderrunRecovery
+        values["bufferLowWaterFrames"] = link.lowWaterFrames
+        values["receiveGapMaxUS"] = link.maxReceiveGapMicroseconds
+        values["receiveGapsOver20ms"] = link.receiveGapsOver20ms
+        values["peerConnections"] = link.peerConnections
+        values["events"] = counters.keys.sorted().map { "\($0)=\(counters[$0]!)" }.joined(separator: " ")
+        if let baseline = driftBaseline, let processor {
+            let elapsed = ProcessInfo.processInfo.systemUptime - baseline.time
+            let received = Double(link.receivedFrames &- baseline.received)
+            let renderedNow = Double(processor.renderedFrames &- baseline.rendered)
+            if elapsed >= 5, renderedNow > 0 {
+                // Positive: the extension delivers faster than the host renders (the queue
+                // grows into overruns); negative: slower (it drains into underruns).
+                values["clockDriftPPM"] = Int(((received / renderedNow) - 1) * 1_000_000)
+                values["clockDriftWindowS"] = Int(elapsed)
+            }
+        }
         values["invalidSamples"] = link.invalidSamples
         let session = AVAudioSession.sharedInstance()
         values["category"] = session.category.rawValue

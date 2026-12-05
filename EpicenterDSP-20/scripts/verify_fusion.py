@@ -37,6 +37,12 @@ bridge_report=json.loads(bridge_run.stdout)
 print(json.dumps({'bridgeCases':len(bridge_report['steadyState']),'bridgeFailures':bridge_report['failures'],
                   'transitionSeconds':bridge_report['transitionSeconds']}))
 if bridge_run.returncode:raise SystemExit('Bridge equivalence failed; see .dev-build/checks/bridge-equivalence.json')
+# Build 26: localhost PCM link reader, build 25 hard edges vs soft underrun recovery.
+link=build('link-recovery',tests/'LinkRecoveryChecks.cpp')
+link_run=subprocess.run([link],text=True,capture_output=True)
+(out/'link-recovery.json').write_text(link_run.stdout)
+print(link_run.stdout)
+if link_run.returncode:raise SystemExit('Link recovery checks failed: '+link_run.stderr)
 results={}
 for label,project in [('dev',root),('original',options.original)]:
     if project is None:continue

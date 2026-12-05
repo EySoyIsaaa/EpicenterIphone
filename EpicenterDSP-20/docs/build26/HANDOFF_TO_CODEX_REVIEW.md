@@ -103,7 +103,8 @@ Total: 43 archivos de código, +2445/−371, más la documentación.
 
 ## Compilar, firmar e instalar (Mac Intel con Overtime, SDK iOS 27.2, Swift 6.4.2)
 
-1. **Transferir el código.** El mecanismo lo autoriza el propietario. Opción local sin GitHub: el bundle `C:\Users\Isaias\Desktop\EpicenterDSP-Build26\build26.bundle` (excluido de git; contiene la rama completa). En el clon del Mac:
+0. **Forma habitual del propietario:** clonar la rama en el Escritorio del Mac y hacer doble clic en `INSTALAR_BUILD26.command`, en la raíz del repo. Ver `MAC_BUILD26.md`. Los pasos siguientes son el equivalente manual.
+1. **Transferir el código.** El mecanismo lo autoriza el propietario: GitHub, rama `claude/build-26-global-first`, una vez autorizado el push. Opción local sin GitHub: el bundle `C:\Users\Isaias\Desktop\EpicenterDSP-Build26\build26.bundle` (excluido de git; contiene la rama completa). En el clon del Mac:
    ```
    git fetch /ruta/build26.bundle claude/build-26-global-first:claude/build-26-global-first
    git checkout claude/build-26-global-first

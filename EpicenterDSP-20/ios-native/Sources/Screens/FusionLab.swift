@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
     import SwiftUI
     import AVFoundation
     import UniformTypeIdentifiers

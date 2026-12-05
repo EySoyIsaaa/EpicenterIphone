@@ -8,7 +8,7 @@
 
 namespace {
 constexpr uint32_t framesPerSlice = fusion::PCMExperiment::blockSize;
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
 constexpr bool trackMetrics = true;
 #else
 constexpr bool trackMetrics = false;

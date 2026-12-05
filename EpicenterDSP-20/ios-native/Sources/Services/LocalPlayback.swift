@@ -23,7 +23,8 @@ final class LocalPlayback: ObservableObject {
                     duration: Double(track.durationMs) / 1000, art: track.albumArtUri, file: url?.isFileURL == true ? url : nil)
             }
         }
-        let next = NativePlaybackController.shared.transportPosition()
+        // Never constructs Local and never blocks main on the playback queue while idle.
+        let next = audio.transportPosition()
         if position != next { position = next }
         if playing != audio.isPlaying { playing = audio.isPlaying }
         clock.sample(position: next, playing: playing, id: recording?.id, now: ProcessInfo.processInfo.systemUptime)

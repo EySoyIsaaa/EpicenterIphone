@@ -142,7 +142,7 @@ final class NativeAudioEngine {
     var canApplyCustomEpicenter: Bool { !isFallbackPlayback && loadedTrack != nil }
 
     init() {
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         LocalAudioLifecycle.shared.note("engine")
         #endif
         effects.attach(to: engine)
@@ -363,7 +363,7 @@ final class NativeAudioEngine {
         }
     }
 
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     var graphRunning: Bool { engine.isRunning }
     #endif
 
@@ -377,6 +377,25 @@ final class NativeAudioEngine {
         }
         engine.pause()
     }
+
+    /// Handoff step S: closes hardware I/O (AVAudioEngine.stop) while keeping the loaded
+    /// track and its exact position. `pause()` alone keeps the I/O unit initialized and
+    /// `stop(clearTrack:)` rewinds to zero, so neither is suitable for a handoff.
+    func stopIO() {
+        if audioFile != nil {
+            resetMasterVolume()
+            pausedFrame = currentFramePosition()
+            isPlaying = false
+            if isFallbackPlayback {
+                // A stopped player node forgets its schedule; play() reschedules from pausedFrame.
+                fallbackPlayerNode.stop()
+                isScheduled = false
+            }
+        }
+        engine.stop()
+    }
+
+    var isIORunning: Bool { engine.isRunning }
 
     func stop(clearTrack: Bool = false) {
         resetMasterVolume()

@@ -23,6 +23,10 @@ enum EpicenterGlobalRoute {
         return nil
     }
 
+    static func outputBlockReason(ports: [AudioRoutePort]) -> String? {
+        outputBlockReason(ports.map { (AVAudioSession.Port(rawValue: $0.type), $0.name, $0.uid) })
+    }
+
     static var isSelected: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { matches(name: $0.portName, uid: $0.uid) }
     }

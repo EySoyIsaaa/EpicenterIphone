@@ -1,12 +1,14 @@
 import Foundation
 
 final class NativePlaybackController {
-    /// Single shared playback controller. Both the Capacitor plugin (phone UI) and the
-    /// CarPlay scene must drive the SAME audio engine, queue and Epicenter state — two
-    /// instances would mean two engines fighting over the audio session.
-    static let shared = NativePlaybackController()
+    /// Single Local playback controller. The phone UI and the CarPlay scene must drive the
+    /// SAME engine, queue and Epicenter state. Build 26: it is created on demand by the
+    /// presentation facade for a transport intent; reading this property IS such an intent
+    /// (CarPlay, integration tests). Views never touch it.
+    static var shared: NativePlaybackController { AudioService.shared.localControllerForTransport() }
 
-    private let engine = NativeAudioEngine()
+    /// Recreated after a media services reset (the old AVAudioEngine is invalid then).
+    private var engine = NativeAudioEngine()
     private let sessionManager = NativeAudioSessionManager()
     private let queueManager = NativeQueueManager()
     private let nowPlayingManager = RoutingExperiment.active.usesLocalMedia ? NowPlayingManager() : nil
@@ -37,12 +39,10 @@ final class NativePlaybackController {
 
     init(repository: NativeTrackRepository = NativeTrackRepository()) {
         self.repository = repository
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         LocalAudioLifecycle.shared.note("controller")
         #endif
-        engine.onTrackFinished = { [weak self] track in
-            self?.handleTrackFinished(track)
-        }
+        installEngineCallbacks()
         sessionManager.onInterruptionBegan = { [weak self] in
             self?.handleInterruptionBegan()
         }
@@ -52,28 +52,66 @@ final class NativePlaybackController {
         sessionManager.onRouteChanged = { [weak self] reason in
             self?.handleRouteChanged(reason: reason)
         }
+        sessionManager.onMediaServicesReset = { [weak self] in
+            self?.handleMediaServicesReset()
+        }
         configureRemoteCommands()
+    }
+
+    private func installEngineCallbacks() {
+        engine.onTrackFinished = { [weak self] track in
+            self?.handleTrackFinished(track)
+        }
     }
 
     private var sourceSuspended = false
     var isTransportSuspended: Bool { queue.sync { sourceSuspended } }
-    func setSourceSuspended(_ suspended: Bool, handoffToGlobal: Bool = false) {
+    var ownsAudioSession: Bool { queue.sync { sessionManager.ownsSession } }
+
+    /// Hands audio to Global (or the PCM lab) following the handoff recipe. Track, queue,
+    /// position, repeat mode and pause state are preserved; nothing resumes by itself.
+    /// S: stop hardware I/O (else pause only, as build 25). M: withdraw Now Playing and
+    /// remote commands. D: deactivate the session. Ownership is always released.
+    func yieldForGlobal(stopIO: Bool, withdrawMedia: Bool, deactivate: Bool) -> String {
         queue.sync {
-            guard suspended != sourceSuspended else { return }
-            sourceSuspended = suspended
-            if suspended {
+            var steps: [String] = []
+            sourceSuspended = true
+            let position = engine.currentTimeSeconds()
+            if stopIO {
+                engine.stopIO()
+                steps.append("S:stopIO")
+            } else {
                 engine.pause()
-                stopProgressTimer()
-                wasPlayingBeforeInterruption = false
-                emit("playbackStateChanged", engine.playbackState(queue:queueManager.dictionary))
+                steps.append("pause")
+            }
+            stopProgressTimer()
+            wasPlayingBeforeInterruption = false
+            emit("playbackStateChanged", engine.playbackState(queue: queueManager.dictionary))
+            if withdrawMedia {
                 remoteCommandManager?.detach()
-                if handoffToGlobal {
-                    nowPlayingManager?.clear()
-                    sessionManager.relinquishPlaybackOwnership()
-                }
-            } else { configureRemoteCommands() }
+                nowPlayingManager?.clear()
+                steps.append("M:withdrawn")
+            }
+            steps.append((deactivate ? "D:" : "noD:") + sessionManager.yieldOwnership(deactivate: deactivate))
+            steps.append(String(format: "position=%.2f", position))
+            return steps.joined(separator: " ")
         }
     }
+
+    /// Global or the lab released the session: reattach Local media services for the
+    /// paused track. Never resumes audio; the next Play goes through admission again.
+    func resumeMediaServices() {
+        queue.sync {
+            guard sourceSuspended else { return }
+            sourceSuspended = false
+            configureRemoteCommands()
+            if let id = engine.currentTrackId, let track = repository.findTrack(id: id) {
+                updateNowPlayingMetadata(for: track, from: engine.playbackState(), playbackRate: 0)
+            }
+            emit("playbackStateChanged", engine.playbackState(queue: queueManager.dictionary))
+        }
+    }
+
     func setEventEmitter(_ emitter: @escaping (String, [String: Any]) -> Void) {
         eventEmitter = emitter
     }
@@ -301,7 +339,7 @@ final class NativePlaybackController {
         }
     }
 
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     var mediaDescription: String {
         queue.sync {
             "remote=\(remoteCommandManager?.registered == true) nowPlaying=\(nowPlayingManager?.hasPublishedInfo == true) observers=installed"
@@ -655,13 +693,29 @@ final class NativePlaybackController {
             return handlePlaybackFailure(code: "playback_file_missing", message: "Track playback file is missing", trackId: track.id, originalRequestId: requestId, skipOnFailure: skipOnFailure)
         }
 
+        // Ownership and route safety are decided by the session authority BEFORE any
+        // category or activation request (build 25 activated first and checked after).
+        // A rejection is not a track failure: never mark the track failed or skip.
         do {
             try sessionManager.activate()
-            guard !EpicenterGlobalRoute.isSelected else {
-                return playbackErrorResponse(code: "global_route_active",
-                    message: "Selecciona una salida física para usar el DSP local.",
-                    trackId: track.id, requestId: requestId)
-            }
+        } catch let rejection as LocalSessionError {
+            print("[NativePlaybackController] reject reason=\(rejection.code) requestId=\(requestId)")
+            return playbackErrorResponse(code: rejection.code, message: rejection.localizedDescription,
+                                         trackId: track.id, requestId: requestId)
+        } catch {
+            print("[NativePlaybackController] session activation failed requestId=\(requestId) error=\(error.localizedDescription)")
+            return playbackErrorResponse(code: "session_activation_failed", message: error.localizedDescription,
+                                         trackId: track.id, requestId: requestId)
+        }
+        // iOS may change the port while activating: re-verify before rendering anything.
+        guard !EpicenterGlobalRoute.isSelected else {
+            sessionManager.deactivateIfPossible()
+            return playbackErrorResponse(code: "virtual_output",
+                message: "Selecciona una salida física para usar el DSP local.",
+                trackId: track.id, requestId: requestId)
+        }
+
+        do {
             let shouldLoadTrack = shouldRestartLoadedTrack || engine.currentTrackId != track.id || replaceQueueOnSuccess != nil
             if shouldLoadTrack {
                 restoreManualEQ()
@@ -997,6 +1051,56 @@ final class NativePlaybackController {
                 self.updateNowPlayingPlayback(from: state, playbackRate: 0, force: true)
             }
             self.emit("playbackStateChanged", state)
+        }
+    }
+
+    /// AVAudioSession.mediaServicesWereReset: the AVAudioEngine and every session
+    /// epoch are invalid. Rebuild the engine, restore the DSP state and reload the current
+    /// track paused at the same position. Playback resumes only on an explicit request.
+    private func handleMediaServicesReset() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            let trackId = self.engine.currentTrackId
+            let position = self.engine.currentTimeSeconds()
+            let settings = self.engine.playbackState()
+            self.sessionManager.forgetSession()
+            self.stopProgressTimer()
+            self.engine = NativeAudioEngine()
+            self.installEngineCallbacks()
+            self.restoreEngineSettings(from: settings)
+            if let trackId = trackId, let track = self.repository.findTrack(id: trackId) {
+                do { try self.engine.load(track: track, startAt: position) }
+                catch { print("[NativePlaybackController] reload after reset failed error=\(error.localizedDescription)") }
+            }
+            let state = self.engine.playbackState(queue: self.queueManager.dictionary)
+            self.updateNowPlayingPlayback(from: state, playbackRate: 0, force: true)
+            self.emit("playbackStateChanged", state)
+            self.emit("mediaServicesReset", ["status": "ok"])
+        }
+    }
+
+    private func restoreEngineSettings(from state: [String: Any]) {
+        if let epicenter = state["epicenter"] as? [String: Any] {
+            _ = engine.setEpicenterMode(headphones: epicenter["mode"] as? String == "headphones")
+            _ = engine.setEpicenterParams(
+                intensity: (epicenter["intensity"] as? NSNumber)?.doubleValue,
+                sweepFreq: (epicenter["sweepFreq"] as? NSNumber)?.doubleValue,
+                width: (epicenter["width"] as? NSNumber)?.doubleValue,
+                balance: (epicenter["balance"] as? NSNumber)?.doubleValue,
+                volume: (epicenter["volume"] as? NSNumber)?.doubleValue
+            )
+            _ = engine.setEpicenterEnabled(epicenter["enabled"] as? Bool ?? false)
+        }
+        if let eq = state["eq"] as? [String: Any] {
+            if let bands = eq["bands"] as? [Double], bands.count == 31 { _ = engine.setEqBands(bands) }
+            if let preamp = (eq["preampDb"] as? NSNumber)?.doubleValue { _ = engine.setPreamp(preamp) }
+            _ = engine.setEqEnabled(eq["enabled"] as? Bool ?? false)
+        }
+        if let fx = state["fx"] as? [String: Any] {
+            if let amount = (fx["reverbAmount"] as? NSNumber)?.doubleValue { _ = engine.setReverbAmount(amount) }
+            _ = engine.setReverbEnabled(fx["reverbEnabled"] as? Bool ?? false)
+            if let amount = (fx["concertHallAmount"] as? NSNumber)?.doubleValue { _ = engine.setConcertHallAmount(amount) }
+            _ = engine.setConcertHallEnabled(fx["concertHallEnabled"] as? Bool ?? false)
         }
     }
 

@@ -5,7 +5,7 @@ enum RoutingExperiment: String, CaseIterable {
 
     static let key = "epicenter.debug.routingVariant"
     static let active: Self = {
-        #if DEBUG && FUSION_GLOBAL
+        #if (DEBUG || EPICENTER_LAB) && FUSION_GLOBAL
         return Self(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .unified
         #else
         return .unified
@@ -30,7 +30,7 @@ enum RoutingExperiment: String, CaseIterable {
     }
 }
 
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
 /// An empty snapshot is meaningful: reading it never constructs any of the observed services.
 final class LocalAudioLifecycle {
     static let shared = LocalAudioLifecycle()

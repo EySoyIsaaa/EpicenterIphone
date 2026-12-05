@@ -5,7 +5,7 @@ import UIKit
 final class NowPlayingManager {
     private let infoCenter = MPNowPlayingInfoCenter.default()
     init() {
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         LocalAudioLifecycle.shared.note("nowPlaying")
         #endif
     }

@@ -14,6 +14,10 @@ struct RootView: View {
     @State private var visited: Set<Tab> = [.inicio]
     @State private var showSplash = true
     @State private var showTour = false
+    /// Local playback refused while Tiempo real owns the audio (or the output is virtual).
+    /// Observed through the publisher only, so RootView does not re-render on every
+    /// AudioService change.
+    @State private var localNotice: String?
     @AppStorage("epicenter.tour.20.seen") private var tourSeen = false
 
     enum Tab: CaseIterable {
@@ -97,6 +101,21 @@ struct RootView: View {
                     LyricsEngine.shared.load(playback.recording)
                     do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
                 }
+            }
+            .onReceive(AudioService.shared.$localNotice) { localNotice = $0 }
+            .alert(L("Audio en uso", "Audio in use"), isPresented: Binding(
+                get: { localNotice != nil },
+                set: { if !$0 { AudioService.shared.localNotice = nil } }
+            )) {
+                if LiveSupport.available {
+                    Button(L("Ir a Tiempo real", "Go to Live")) {
+                        AudioService.shared.localNotice = nil
+                        select(.live)
+                    }
+                }
+                Button(L("Aceptar", "OK"), role: .cancel) { AudioService.shared.localNotice = nil }
+            } message: {
+                Text(localNotice ?? "")
             }
             .preferredColorScheme(theme.colorScheme)
             .tint(Theme.red)

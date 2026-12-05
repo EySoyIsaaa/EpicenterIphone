@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
 import AVFoundation
 import MediaPlayer
 import SwiftUI
@@ -20,6 +20,8 @@ struct FusionPCMExperimentView: View {
     @State private var intensity: Float = 70
     @State private var effect = true
     @State private var running = false
+    /// Exclusive lab ownership of the audio session (AudioSessionAuthority epoch).
+    @State private var labEpoch: UInt64?
     @State private var snapshot: [String: Any] = [:]
     @State private var report = FusionReport("")
     @State private var exporting = false
@@ -154,8 +156,9 @@ struct FusionPCMExperimentView: View {
         if #available(iOS 27.0, *), GlobalPlayback.shared.armed { throw ProbeError.globalActive }
         #endif
         stop()
-        AudioService.shared.setLocalFeedbackEnabled(false)
-        NativePlaybackController.shared.setSourceSuspended(true)
+        // Exclusive: Local yields completely (never constructed if it does not exist).
+        guard let epoch = AudioRouteCoordinator.shared.claimLab() else { throw ProbeError.globalActive }
+        labEpoch = epoch
         running = true
         source = label
         systemStatus = "Preparando"
@@ -163,8 +166,10 @@ struct FusionPCMExperimentView: View {
         let instance = FusionPCMExperiment()
         experiment = instance
         applyControls()
-        try AudioSessionOperations.shared.perform("PCM experiment.setCategory(playback)") { try $0.setCategory(.playback, mode: .default) }
-        try AudioSessionOperations.shared.perform("PCM experiment.setActive(true)") { try $0.setActive(true) }
+        try AudioSessionAuthority.shared.perform("PCM experiment.setCategory(playback)", owner: .lab, epoch: epoch) {
+            try $0.setCategory(.playback, mode: .default, options: [])
+        }
+        try AudioSessionAuthority.shared.perform("PCM experiment.setActive(true)", owner: .lab, epoch: epoch) { try $0.setActive(true) }
         return instance
     }
 
@@ -266,10 +271,13 @@ struct FusionPCMExperimentView: View {
         if let scopedURL { scopedURL.stopAccessingSecurityScopedResource() }
         scopedURL = nil
         running = false
-        if heldTransport {
-            NativePlaybackController.shared.setSourceSuspended(false)
-            AudioService.shared.setLocalFeedbackEnabled(true)
+        if heldTransport, let epoch = labEpoch {
+            try? AudioSessionAuthority.shared.perform("PCM experiment.setActive(false)", owner: .lab, epoch: epoch) {
+                try $0.setActive(false, notifyOthers: true)
+            }
+            AudioRouteCoordinator.shared.releaseLab(epoch: epoch)
         }
+        labEpoch = nil
     }
 
     static func fixture() throws -> AVAudioPCMBuffer {

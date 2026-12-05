@@ -14,7 +14,7 @@ final class GlobalPlayback: ObservableObject {
     @Published private(set) var status = "Desactivado"
     @Published private(set) var physicalOutput = "—"
     @Published private(set) var receiving = false
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     @Published private(set) var stats: [String: Any] = [:]
     #endif
     @Published private(set) var outputActive = false
@@ -35,17 +35,20 @@ final class GlobalPlayback: ObservableObject {
 
     private func record(_ message: String) {
         logger.info("\(message, privacy: .private)")
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         routeEvents.append("\(Date().formatted(date: .omitted, time: .standard)) \(message)")
         if routeEvents.count > 20 { routeEvents.removeFirst() }
         #endif
     }
 
     private let variant = RoutingExperiment.active
-    private let sessionOps = AudioSessionOperations.shared
+    private let authority = AudioSessionAuthority.shared
+    private let coordinator = AudioRouteCoordinator.shared
+    /// Session epoch granted when Global took the session; every mutation carries it.
+    private var sessionEpoch: UInt64?
     private var admitting = false
     private var peerConnected = false
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     private var referenceEQ: AVAudioUnitEQ?
     private var probeLocalEngine: NativeAudioEngine?
     private var probeObservers: NativeAudioSessionManager?
@@ -70,13 +73,15 @@ final class GlobalPlayback: ObservableObject {
         if variant.isolatedLaunch {
             controls = DSPConfiguration.load(UserDefaults.standard.data(forKey: DSPConfiguration.storageKey))
                 ?? DSPConfiguration.fromGlobalPrototype(UserDefaults.standard.data(forKey: "fusion.global.controls")) ?? DSPConfiguration()
-            #if DEBUG
+            #if DEBUG || EPICENTER_LAB
             if variant == .localEngine || variant == .localObservers { probeLocalEngine = NativeAudioEngine() }
             if variant == .localObservers { probeObservers = NativeAudioSessionManager() }
             #endif
         } else {
-            controls = AudioService.shared.dsp
-            settingsSubscription = AudioService.shared.$dsp.removeDuplicates()
+            // Global reads the shared manual configuration directly; it never touches the
+            // presentation facade or the Local engine.
+            controls = DSPParameterStore.shared.manual
+            settingsSubscription = DSPParameterStore.shared.$manual.removeDuplicates()
                 .sink { [weak self] value in
                     Task { @MainActor in
                         self?.controls = value
@@ -102,6 +107,7 @@ final class GlobalPlayback: ObservableObject {
                   let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             if type == .began {
+                self.coordinator.globalInterrupted()
                 self.sessionActivation = "interrupted"
                 self.record("interruption began")
                 self.interrupted = true
@@ -120,6 +126,10 @@ final class GlobalPlayback: ObservableObject {
         observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in
             guard let self, self.armed else { return }
             self.stopEngine()
+            // Every session epoch is invalid now; the next peer tick claims a fresh one.
+            self.ownsTransport = false
+            self.sessionEpoch = nil
+            self.coordinator.mediaServicesWereReset()
             self.interrupted = false
             self.interruptionNeedsResume = false
             self.sessionActivation = "media services reset"
@@ -138,10 +148,10 @@ final class GlobalPlayback: ObservableObject {
         if !on { stop(); return }
         connectionFailed = false
         interruptionNeedsResume = false
-        if !variant.isolatedLaunch && NativePlaybackController.shared.isTransportSuspended {
+        if authority.owner == .lab {
             connectionFailed = true
-            sessionStage = "local transport held by PCM experiment"
-            #if DEBUG
+            sessionStage = "audio session held by the PCM experiment"
+            #if DEBUG || EPICENTER_LAB
             updateDiagnostics()
             #endif
             return
@@ -154,13 +164,22 @@ final class GlobalPlayback: ObservableObject {
         sessionStage = "listener"
         guard link.start() else {
             rememberFailure(NSError(domain: NSPOSIXErrorDomain, code: Int(link.lastListenErrno)))
-            #if DEBUG
+            #if DEBUG || EPICENTER_LAB
             updateDiagnostics()
             #endif
             connectionFailed = true
             status = "No se pudo escuchar en localhost. Consulta Console."
             return
         }
+        // Reserve the session for Global before the user picks the route. Depending on
+        // the handoff recipe Local stops, withdraws its media services and deactivates now.
+        guard coordinator.globalWillArm() else {
+            link.stop()
+            connectionFailed = true
+            sessionStage = "arm rejected: \(coordinator.handoffReport)"
+            return
+        }
+        record("arm · \(coordinator.handoffReport)")
         lastReceived = 0
         lastPCMTime = -Double.infinity
         nextRetry = 0
@@ -194,11 +213,12 @@ final class GlobalPlayback: ObservableObject {
         link.stop()
         peerConnected = false
         releaseTransport()
+        coordinator.globalDisarmed()
         receiving = false
         outputActive = false
         safetyBlocked = false
         status = "Desactivado"
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         updateDiagnostics()
         #endif
     }
@@ -207,7 +227,7 @@ final class GlobalPlayback: ObservableObject {
         engine?.mainMixerNode.outputVolume = 0
         processor?.permitsOutput = false
         if admitting { link.setRouteAdmission(false); admitting = false }
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         referenceEQ = nil
         #endif
         if let engine { engine.stop(); record("graph stopped") }
@@ -233,6 +253,7 @@ final class GlobalPlayback: ObservableObject {
         }
         blockReason = nextReason
         safetyBlocked = !nextReason.isEmpty
+        coordinator.globalGateChanged(blocked: safetyBlocked)
         let allow = ownsTransport && engine?.isRunning == true && !safetyBlocked && link.hasPeer
         if allow != admitting {
             if !allow { engine?.mainMixerNode.outputVolume = 0 }
@@ -244,11 +265,11 @@ final class GlobalPlayback: ObservableObject {
         physicalOutput = outputs.map(\.portName).joined(separator: " · ")
         // Only restore the speaker if it was the actual single output before takeover.
         // Never redirect disconnected headphones to a loudspeaker.
-        if variant != .prototype, variant != .multiRoute, EpicenterGlobalRoute.isSelected, ownsTransport, engine?.isRunning == true,
-           lastPhysicalType == .builtInSpeaker, !triedSpeakerRecovery {
+        if coordinator.recipe.speakerOverride, variant != .prototype, variant != .multiRoute, EpicenterGlobalRoute.isSelected,
+           ownsTransport, engine?.isRunning == true, lastPhysicalType == .builtInSpeaker, !triedSpeakerRecovery {
             triedSpeakerRecovery = true
             do {
-                try sessionOps.perform("Global.overrideOutputAudioPort(speaker)") { try $0.overrideOutputAudioPort(.speaker) }
+                try perform("Global.overrideOutputAudioPort(speaker)") { try $0.overrideOutputAudioPort(.speaker) }
                 record("requested previous built-in speaker")
             } catch { rememberFailure(error) }
         }
@@ -270,8 +291,17 @@ final class GlobalPlayback: ObservableObject {
         logger.error("\(self.lastFailure, privacy: .private)")
     }
 
+    /// Every Global session mutation carries the epoch granted by the authority. A late
+    /// call after Global released (or after a media services reset) is rejected.
+    private func perform(_ operation: String, _ change: (AudioSessionControlling) throws -> Void) throws {
+        guard let epoch = sessionEpoch else {
+            throw AudioSessionAuthorityError.notOwner(requested: .global, current: authority.owner)
+        }
+        try authority.perform(operation, owner: .global, epoch: epoch, change)
+    }
+
     private func configureReferenceCategory() throws {
-        try sessionOps.perform("Global.setCategory(playAndRecord)") {
+        try perform("Global.setCategory(playAndRecord)") {
             try $0.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .mixWithOthers, .allowBluetoothA2DP])
         }
     }
@@ -280,9 +310,9 @@ final class GlobalPlayback: ObservableObject {
         stopEngine()
         let session = AVAudioSession.sharedInstance()
         sessionStage = "setCategory"
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         if variant == .multiRoute {
-            try sessionOps.perform("Global.setCategory(multiRoute)") {
+            try perform("Global.setCategory(multiRoute)") {
                 try $0.setCategory(.multiRoute, mode: .default, options: [.mixWithOthers])
             }
         } else {
@@ -292,16 +322,16 @@ final class GlobalPlayback: ObservableObject {
         try configureReferenceCategory()
         #endif
         sessionStage = "setPreferredSampleRate"
-        do { try sessionOps.perform("Global.setPreferredSampleRate(48000)") { try $0.setPreferredSampleRate(48000) } } catch { rememberFailure(error) }
+        do { try perform("Global.setPreferredSampleRate(48000)") { try $0.setPreferredSampleRate(48000) } } catch { rememberFailure(error) }
         sessionStage = "setPreferredIOBufferDuration"
-        do { try sessionOps.perform("Global.setPreferredIOBufferDuration(0.005)") { try $0.setPreferredIOBufferDuration(0.005) } } catch { rememberFailure(error) }
+        do { try perform("Global.setPreferredIOBufferDuration(0.005)") { try $0.setPreferredIOBufferDuration(0.005) } } catch { rememberFailure(error) }
         sessionStage = "setActive"
-        try sessionOps.perform("Global.setActive(true)") { try $0.setActive(true) }
+        try perform("Global.setActive(true)") { try $0.setActive(true) }
         sessionActivation = "setActive(true) succeeded"
         sessionStage = "active"
-        if variant != .multiRoute, let builtin = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+        if variant != .multiRoute {
             sessionStage = "setPreferredInput"
-            do { try sessionOps.perform("Global.setPreferredInput(builtInMic)") { try $0.setPreferredInput(builtin) } } catch { rememberFailure(error) }
+            do { try perform("Global.setPreferredInput(builtInMic)") { try $0.preferBuiltInMicrophone() } } catch { rememberFailure(error) }
         }
 
         record("create AVAudioEngine and source · \(ports(session.currentRoute.outputs))")
@@ -312,7 +342,7 @@ final class GlobalPlayback: ObservableObject {
             throw CocoaError(.featureUnsupported)
         }
         graph.attach(source.source)
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         if variant == .prototype {
             let eq = AVAudioUnitEQ(numberOfBands: EpicenterEqualizer.frequencies.count)
             for (band, frequency) in zip(eq.bands, EpicenterEqualizer.frequencies) {
@@ -363,7 +393,7 @@ final class GlobalPlayback: ObservableObject {
         processor.configure(enabled: configuration.enabled, headphones: configuration.headphones,
             intensity: Float(configuration.intensity), sweep: Float(configuration.sweep),
             width: Float(configuration.width), balance: Float(configuration.balance), volume: Float(configuration.volume))
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         if let eq = referenceEQ {
             let active = configuration.enabled && configuration.eqEnabled
             let gains = configuration.bands.map(Float.init)
@@ -390,34 +420,40 @@ final class GlobalPlayback: ObservableObject {
         appliedSettings = configuration
     }
 
-    private func holdTransport() {
-        guard !ownsTransport else { return }
+    /// Takes the session through the coordinator (Local yields first if the recipe runs at
+    /// peer time). Returns false if the authority refused, leaving the graph stopped.
+    private func holdTransport() -> Bool {
+        if ownsTransport { return true }
+        guard let epoch = coordinator.globalPeerArrived() else {
+            record("transport claim rejected · \(coordinator.handoffReport)")
+            return false
+        }
+        sessionEpoch = epoch
         ownsTransport = true
-        record("Global acquired transport")
-        guard !variant.isolatedLaunch else { return }
-        AudioService.shared.setLocalFeedbackEnabled(false)
-        NativePlaybackController.shared.setSourceSuspended(true, handoffToGlobal: true)
+        record("Global acquired transport #\(epoch) · \(coordinator.handoffReport)")
+        return true
     }
 
+    /// Deactivates with Global's epoch and gives the session back. Local media services
+    /// return only when the user turns Tiempo real off (coordinator.globalDisarmed).
     private func releaseTransport() {
         guard ownsTransport else { return }
         ownsTransport = false
-        record("Global → Local")
+        record("Global released transport")
         sessionStage = "deactivate"
         do {
-            try sessionOps.perform("Global.setActive(false)") { try $0.setActive(false, options: .notifyOthersOnDeactivation) }
+            try perform("Global.setActive(false)") { try $0.setActive(false, notifyOthers: true) }
             sessionActivation = "setActive(false) succeeded"
             sessionStage = "released"
         } catch { rememberFailure(error) }
         triedSpeakerRecovery = false
-        guard !variant.isolatedLaunch else { return }
-        NativePlaybackController.shared.setSourceSuspended(false)
-        AudioService.shared.setLocalFeedbackEnabled(true)
+        if let epoch = sessionEpoch { coordinator.globalReleased(epoch: epoch, reason: armed ? "peer lost" : "disarmed") }
+        sessionEpoch = nil
     }
 
     private func tick() {
         guard armed else { return }
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         defer { updateDiagnostics() }
         #endif
         let connected = link.hasPeer
@@ -442,7 +478,11 @@ final class GlobalPlayback: ObservableObject {
         receiving = link.hasPeer && now - lastPCMTime < 0.75
         if connected || variant == .earlySession, engine?.isRunning != true, now >= nextRetry {
             nextRetry = now + 1
-            holdTransport()
+            guard holdTransport() else {
+                connectionFailed = true
+                status = "La sesión de audio no está disponible"
+                return
+            }
             do { try startEngine(); connectionFailed = false }
             catch {
                 rememberFailure(error)
@@ -468,7 +508,7 @@ final class GlobalPlayback: ObservableObject {
         else { status = "Escuchando · Elige EpicenterDSP Global en el Centro de control" }
     }
 
-    #if DEBUG
+    #if DEBUG || EPICENTER_LAB
     func changeLabControls(_ update: (inout DSPConfiguration) -> Void) {
         guard variant.isolatedLaunch else { return }
         var value = controls
@@ -504,7 +544,11 @@ final class GlobalPlayback: ObservableObject {
         values["variant"] = variant.rawValue
         values["localObjectsCreated"] = LocalAudioLifecycle.shared.snapshot
         values["routeSharingPolicy"] = AVAudioSession.sharedInstance().routeSharingPolicy.rawValue
-        values["sessionCalls"] = sessionOps.history
+        values["sessionCalls"] = authority.historyText
+        values["sessionOwner"] = "\(authority.owner.rawValue)#\(authority.epoch) reserved=\(authority.isGlobalReserved)"
+        values["coordinatorPhase"] = coordinator.phase.rawValue
+        values["handoffRecipe"] = coordinator.recipe.summary
+        values["handoff"] = coordinator.handoffReport
         values["nonzeroPacketsBeforeGate"] = link.nonzeroPackets
         values["packetRMSBeforeGate"] = link.packetRMS
         values["packetPeakBeforeGate"] = link.packetPeak
@@ -513,8 +557,7 @@ final class GlobalPlayback: ObservableObject {
             values["local"] = probeLocalEngine == nil ? "not initialized" : "engine prepared only"
             values["localMedia"] = "not initialized; observers=\(probeObservers != nil)"
         } else {
-            values["local"] = NativePlaybackController.shared.localTransportDescription
-            values["localMedia"] = NativePlaybackController.shared.mediaDescription + " likeTarget=\(AudioService.shared.hasLocalFeedbackTarget)"
+            values["local"] = coordinator.localDescription
         }
         values["lastPhysical"] = lastPhysicalRoute
         values["status"] = status

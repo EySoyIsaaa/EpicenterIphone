@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
 #import <AVFoundation/AVFoundation.h>
 
 NS_ASSUME_NONNULL_BEGIN

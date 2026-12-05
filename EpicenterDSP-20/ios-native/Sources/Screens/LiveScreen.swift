@@ -62,9 +62,10 @@ private struct LiveConnection: View {
             if global.outputActive, !global.physicalOutput.isEmpty {
                 Text(global.physicalOutput).font(.subheadline).foregroundStyle(Theme.textSecondary)
             }
-            #if DEBUG
+            #if DEBUG || EPICENTER_LAB
             DisclosureGroup(L("Diagnóstico de audio", "Audio diagnostics")) {
                 VStack(alignment: .leading, spacing: 10) {
+                    HandoffRecipePicker()
                     RoutingVariantPicker()
                     Button(L("Copiar diagnóstico", "Copy diagnostics")) {
                         UIPasteboard.general.string = global.diagnosticText
@@ -76,7 +77,7 @@ private struct LiveConnection: View {
             #endif
             Text(hint).font(.footnote).foregroundStyle(Theme.textSecondary)
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         .onAppear { global.updateDiagnostics() }
         #endif
     }
@@ -106,7 +107,31 @@ private struct LiveConnection: View {
                  "If Global is still selected, choose your headphones or speakers again in Control Center.")
     }
 }
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
+/// Build 26 handoff matrix (BUILD26_EXPERIMENTS.md). Read at every arm, so a new variant
+/// applies the next time Global is enabled; no relaunch needed.
+@available(iOS 27.0, *)
+private struct HandoffRecipePicker: View {
+    @AppStorage(HandoffRecipe.variantKey) private var variant = HandoffRecipe.Variant.stopMediaDeactivate.rawValue
+    @AppStorage(HandoffRecipe.speakerOverrideKey) private var speakerOverride = true
+    @ObservedObject private var coordinator = AudioRouteCoordinator.shared
+    var body: some View {
+        Picker("Receta de traspaso Local → Global", selection: $variant) {
+            ForEach(HandoffRecipe.Variant.allCases, id: \.rawValue) { item in
+                Text("\(item.matrixLabel) · \(item.title)").tag(item.rawValue)
+            }
+        }
+        Toggle("Forzar altavoz si la ruta es el dispositivo virtual", isOn: $speakerOverride)
+        Text(verbatim: "Fase: \(coordinator.phase.rawValue) · receta: \(coordinator.recipe.summary)")
+            .font(.caption.monospaced())
+            .accessibilityIdentifier("epicenter.live.coordinator")
+        if !coordinator.handoffReport.isEmpty {
+            Text(verbatim: "Traspaso: " + coordinator.handoffReport).font(.caption.monospaced())
+        }
+        Text("Desactiva y vuelve a activar Global para aplicar otra receta.").font(.footnote)
+    }
+}
+
 @available(iOS 27.0, *)
 private struct RoutingVariantPicker: View {
     @AppStorage(RoutingExperiment.key) private var next = RoutingExperiment.active.rawValue

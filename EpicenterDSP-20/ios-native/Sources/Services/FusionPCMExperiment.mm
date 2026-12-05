@@ -1,4 +1,4 @@
-#if DEBUG
+#if DEBUG || EPICENTER_LAB
 #import "../../Support/FusionPCMExperiment.h"
 #import <MediaToolbox/MediaToolbox.h>
 #include "../../../fusion/pcm/PCMExperiment.hpp"

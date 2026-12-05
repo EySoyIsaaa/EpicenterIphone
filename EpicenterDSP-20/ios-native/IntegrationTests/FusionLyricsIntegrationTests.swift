@@ -26,8 +26,9 @@ final class FusionLyricsIntegrationTests: XCTestCase {
 
     func testLocalCommandsCannotStartWhileGlobalOwnsTransport() {
         let controller = NativePlaybackController.shared
-        controller.setSourceSuspended(true)
-        defer { controller.setSourceSuspended(false) }
+        _ = controller.yieldForGlobal(stopIO: false, withdrawMedia: false, deactivate: false)
+        defer { controller.resumeMediaServices() }
+        XCTAssertTrue(controller.isTransportSuspended)
         XCTAssertEqual(controller.play()["status"] as? String, "ignored")
         XCTAssertEqual(controller.next()["status"] as? String, "ignored")
         XCTAssertEqual(controller.previous()["status"] as? String, "ignored")

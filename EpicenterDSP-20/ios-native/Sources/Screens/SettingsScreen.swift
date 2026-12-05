@@ -39,7 +39,7 @@ struct SettingsScreen: View {
                                 LyricsEngine.shared.load(LocalPlayback.shared.recording, force: true)
                             }
                     }
-                    #if DEBUG
+                    #if DEBUG || EPICENTER_LAB
                     NavigationLink(L("Diagnóstico", "Diagnostics")) { FusionLab() }
                     #endif
                     Section {

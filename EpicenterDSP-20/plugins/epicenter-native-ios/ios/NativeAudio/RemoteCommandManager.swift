@@ -20,7 +20,7 @@ final class RemoteCommandManager {
     private var remoteRequestCounter = 0
 
     private init() {
-        #if DEBUG
+        #if DEBUG || EPICENTER_LAB
         LocalAudioLifecycle.shared.note("remote")
         #endif
     }
@@ -83,6 +83,9 @@ final class RemoteCommandManager {
     }
     func detach() {
         for (cmd,token) in tokens { cmd.removeTarget(token) }
+        // Build 26 (handoff step M): also stop advertising the transport controls, so the
+        // system does not keep presenting EpicenterDSP as a controllable player.
+        for (cmd, _) in tokens { cmd.isEnabled = false }
         tokens.removeAll()
         handlers = nil
         isRegistered = false

@@ -5,10 +5,18 @@ options:
   createIntermediateGroups: true
   bundleIdPrefix: com.epicenterdsp
 
+# Lab (build 26): optimized like Release (representative timing and CPU), keeping the
+# audio diagnostics, the handoff-recipe selector and the PCM lab (EPICENTER_LAB).
+# Never used for TestFlight/App Store.
+configs:
+  Debug: debug
+  Release: release
+  Lab: release
+
 settings:
   base:
     MARKETING_VERSION: "20.0"
-    CURRENT_PROJECT_VERSION: "25"
+    CURRENT_PROJECT_VERSION: "26"
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_LANGUAGE: es
     # DEVELOPMENT_TEAM: XXXXXXXXXX   # opcional: pon tu Team ID o selecciona el equipo en Xcode
@@ -62,6 +70,9 @@ targets:
         Debug:
           GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) DEBUG=1"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG EPICENTER_LRCLIB"
+        Lab:
+          GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) EPICENTER_LAB=1"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) EPICENTER_LAB"
 
   EpicenterDSPTests:
     type: bundle.unit-test

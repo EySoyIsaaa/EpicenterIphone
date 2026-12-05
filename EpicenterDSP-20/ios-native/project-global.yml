@@ -26,6 +26,8 @@ targets:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG FUSION_GLOBAL EPICENTER_LRCLIB"
         Release:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FUSION_GLOBAL"
+        Lab:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) FUSION_GLOBAL EPICENTER_LAB"
 
   EpicenterDSPGlobalExtension:
     type: extensionkit-extension
@@ -57,3 +59,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
+      configs:
+        Lab:
+          GCC_PREPROCESSOR_DEFINITIONS: "$(inherited) EPICENTER_LAB=1"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) EPICENTER_LAB"

@@ -2,7 +2,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/../ios-native"
 mode=${1:---install}
-case "$mode" in --open|--install|--build|--reference-control|--build-control|--install-reference|--build-reference|--park-reference) ;; *) echo "Uso: $0 [--open|--build|--install|--reference-control|--build-control|--install-reference|--build-reference|--park-reference] [ID del iPhone]" >&2; exit 2 ;; esac
+case "$mode" in --open|--install|--build|--install-lab|--build-lab|--install-release|--build-release|--reference-control|--build-control|--install-reference|--build-reference|--park-reference) ;; *) echo "Uso: $0 [--open|--build|--install|--build-lab|--install-lab|--build-release|--install-release|--reference-control|--build-control|--install-reference|--build-reference|--park-reference] [ID del iPhone]" >&2; exit 2 ;; esac
+# Debug (default): diagnostics, unoptimized. Lab: optimized + diagnostics and handoff
+# selector (EPICENTER_LAB). Release: what the owner would ship (no lab UI).
+configuration=Debug
+case "$mode" in
+    --install-lab|--build-lab) configuration=Lab; mode=${mode%-lab} ;;
+    --install-release|--build-release) configuration=Release; mode=${mode%-release} ;;
+esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
 [[ -d "$DEVELOPER_DIR/Contents/Developer" ]] && DEVELOPER_DIR="$DEVELOPER_DIR/Contents/Developer"
 xcodebuild -version
@@ -52,7 +59,7 @@ root="$(cd .. && pwd)/.dev-build"
 scheme=EpicenterDSP-20
 product="EpicenterDSP.app"
 bundle=com.epicenterdsp.player
-build=25
+build=26
 case "$mode" in
     --install-reference|--build-reference)
         mkdir -p "$root"
@@ -68,6 +75,7 @@ case "$mode" in
         product="EpicenterDSP Global.app"
         bundle=com.epicenterdsp.player.fusiondev.globalhost
         build=22
+        configuration=Debug
         ;;
     --reference-control|--build-control|--park-reference)
         spec=project-reference-control.yml
@@ -83,9 +91,9 @@ if [[ "$mode" == --open ]]; then
 fi
 
 mkdir -p "$root"
-run=$(mktemp -d "$root/build25.XXXXXX")
+run=$(mktemp -d "$root/build$build-$configuration.XXXXXX")
 echo "Registros y productos: $run"
-args=(-project "$project.xcodeproj" -scheme "$scheme" -configuration Debug -sdk "$sdk"
+args=(-project "$project.xcodeproj" -scheme "$scheme" -configuration "$configuration" -sdk "$sdk"
       -destination 'generic/platform=iOS' -derivedDataPath "$run/DerivedData")
 if [[ "$scheme" == EpicenterDSP-Global && $(uname -m) == x86_64 ]]; then
     args+=("SWIFT_EXEC=$swiftc" SWIFT_ENABLE_EXPLICIT_MODULES=NO)
@@ -97,11 +105,11 @@ if [[ "$mode" == --build || "$mode" == --build-control || "$mode" == --build-ref
     exit
 fi
 xcodebuild "${args[@]}" CODE_SIGNING_ALLOWED=YES -allowProvisioningUpdates build 2>&1 | tee "$run/build.log"
-app="$run/DerivedData/Build/Products/Debug-iphoneos/$product"
+app="$run/DerivedData/Build/Products/$configuration-iphoneos/$product"
 if [[ "$mode" == --reference-control || "$mode" == --park-reference ]]; then
     codesign --verify --strict "$app"
     [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist") == "$bundle" &&
-       $(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist") == 25 &&
+       $(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist") == "$build" &&
        -z $(find "$app" -name '*.appex' -print -quit) ]] || { echo "Paquete de aislamiento incorrecto" >&2; exit 1; }
 else
 extension=$(find "$app" -type d -name '*.appex' -print | head -1)

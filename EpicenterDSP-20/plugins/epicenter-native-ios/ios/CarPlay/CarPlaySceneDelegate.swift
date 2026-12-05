@@ -22,7 +22,9 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     /// driving; a few hundred keeps browsing responsive. (Pagination is a future refinement.)
     private let maxListItems = 300
 
-    private var playback: NativePlaybackController { .shared }
+    /// Build 26: CarPlay goes through the presentation facade like the phone UI, so it
+    /// shares admission (Tiempo real wins), the single DSP store and lazy Local creation.
+    private var audio: AudioService { .shared }
 
     // MARK: - Scene lifecycle
 
@@ -77,10 +79,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     // MARK: - Playback
 
     private func play(track: NativeTrack, within tracks: [NativeTrack]) {
-        let ids = tracks.map { $0.id }
         let startIndex = tracks.firstIndex { $0.id == track.id } ?? 0
-        _ = playback.setQueue(trackIds: ids, startIndex: startIndex)
-        _ = playback.play(trackId: track.id)
+        audio.play(tracks, startAt: startIndex)
         presentNowPlaying()
     }
 
@@ -103,17 +103,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     }
 
     private func toggleEpicenter() {
-        _ = playback.setEpicenterEnabled(!isEpicenterEnabled())
+        audio.setEpicenterEnabled(!isEpicenterEnabled())
         refreshEpicenterButton()
     }
 
     private func isEpicenterEnabled() -> Bool {
-        let state = playback.getPlaybackState()
-        guard let epicenter = state["epicenter"] as? [String: Any],
-              let enabled = epicenter["enabled"] as? Bool else {
-            return false
-        }
-        return enabled
+        DSPParameterStore.shared.manual.enabled
     }
 
     private func epicenterImage(enabled: Bool) -> UIImage {

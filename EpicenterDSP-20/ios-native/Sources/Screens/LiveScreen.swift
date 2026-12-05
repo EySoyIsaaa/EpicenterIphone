@@ -56,6 +56,7 @@ private struct LiveConnection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Toggle(L("Activar Global", "Enable Global"), isOn: Binding(get: { global.armed }, set: global.setArmed))
+                .accessibilityIdentifier("epicenter.live.toggle")
             Label(status, systemImage: global.outputActive ? "waveform" : "antenna.radiowaves.left.and.right")
                 .foregroundStyle(global.outputActive ? Theme.red : Theme.textPrimary)
                 .accessibilityIdentifier("epicenter.live.status")
@@ -76,6 +77,7 @@ private struct LiveConnection: View {
             }
             #endif
             Text(hint).font(.footnote).foregroundStyle(Theme.textSecondary)
+                .accessibilityIdentifier("epicenter.live.hint")
         }.padding(16).background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
         #if DEBUG || EPICENTER_LAB
         .onAppear { global.updateDiagnostics() }
@@ -99,9 +101,13 @@ private struct LiveConnection: View {
     }
 
     private var hint: String {
+        if global.armed && global.safetyBlocked && global.receiving {
+            return L("EpicenterDSP no reproduce nada mientras no haya una salida física segura. Conecta tus audífonos, el auto o un altavoz, o desconecta AirPlay, y vuelve a intentarlo.",
+                     "EpicenterDSP stays silent until there is a safe physical output. Connect headphones, your car or a speaker, or disconnect AirPlay, then try again.")
+        }
         if global.armed {
-            return L("Reproduce en otra app. Abre el Centro de control y selecciona EpicenterDSP Global como salida.",
-                     "Play audio in another app. Open Control Center and choose EpicenterDSP Global as the output.")
+            return L("Reproduce en otra app. Abre el Centro de control y selecciona EpicenterDSP Global como salida. Mientras Tiempo real esté activo, tu biblioteca local queda en pausa.",
+                     "Play audio in another app. Open Control Center and choose EpicenterDSP Global as the output. While Live is on, your local library stays paused.")
         }
         return L("Si Global sigue seleccionado, vuelve a elegir tus audífonos o altavoces en el Centro de control.",
                  "If Global is still selected, choose your headphones or speakers again in Control Center.")

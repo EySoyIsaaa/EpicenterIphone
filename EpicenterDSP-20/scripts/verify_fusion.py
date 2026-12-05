@@ -29,6 +29,14 @@ probe=build('pcm-experiment',tests/'FusionPCMChecks.cpp',experiment/'PCMExperime
 experiment_report=subprocess.check_output([probe],text=True)
 (out/'pcm-experiment.json').write_text(experiment_report)
 print(experiment_report)
+# Build 26: complete bridge (commercial 12.0 bridge vs RealtimeEpicenter), not only the core.
+bridge=build('bridge-equivalence',tests/'BridgeEquivalenceChecks.cpp',core/'EpicenterDSPCore.cpp',include=core)
+bridge_run=subprocess.run([bridge],text=True,capture_output=True)
+(out/'bridge-equivalence.json').write_text(bridge_run.stdout)
+bridge_report=json.loads(bridge_run.stdout)
+print(json.dumps({'bridgeCases':len(bridge_report['steadyState']),'bridgeFailures':bridge_report['failures'],
+                  'transitionSeconds':bridge_report['transitionSeconds']}))
+if bridge_run.returncode:raise SystemExit('Bridge equivalence failed; see .dev-build/checks/bridge-equivalence.json')
 results={}
 for label,project in [('dev',root),('original',options.original)]:
     if project is None:continue

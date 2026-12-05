@@ -44,14 +44,17 @@ int main() {
                1.5 * (wet.bands[0].inputPower + wet.bands[1].inputPower));
 
         probe->configure(false, 80);
-        for (int b = 0; b < 9; ++b) {
+        // Bypass crossfade length (build 26: 20 ms) expressed in whole render blocks.
+        const unsigned rampBlocks = static_cast<unsigned>(std::ceil(rate * epicenter::RealtimeEpicenter::kTransitionSeconds / block));
+        // The 8-block analysis window must contain only post-ramp dry blocks.
+        for (unsigned b = 0; b < 8u + rampBlocks; ++b) {
             l.fill(0.1f);
             r.fill(-0.1f);
             probe->render(l.data(), r.data(), block);
-            if (b > 0) assert(l[0] == 0.1f && r[0] == -0.1f);
+            if (b >= rampBlocks) assert(l[0] == 0.1f && r[0] == -0.1f);
         }
         const auto dry = probe->snapshot();
-        assert(!dry.effectActive && dry.processed == 49 && dry.buffers == 57);
+        assert(!dry.effectActive && dry.processed == 48u + rampBlocks && dry.buffers == 56u + rampBlocks);
         assert(dry.spectrumReady && dry.differenceRMS == 0 && dry.inputRMS == dry.outputRMS);
         assert(dry.gateEnvelope == 0 && dry.synthEnvelope == 0);
         for (int b = 0; b < 40; ++b) probe->render(l.data(), r.data(), block);

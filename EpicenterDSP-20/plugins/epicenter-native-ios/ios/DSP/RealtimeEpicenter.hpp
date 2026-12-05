@@ -26,11 +26,16 @@ struct PlaybackDSPParameters {
 /// complete configuration in force until the next block.
 class RealtimeEpicenter {
 public:
+    /// Dry/wet crossfade used only when the algorithm enters or leaves bypass
+    /// (switch, 0 % intensity, mode change). Steady-state output is untouched.
+    /// Build 25 used 5 ms; 20 ms spans at least one half-cycle of 25 Hz bass.
+    static constexpr double kTransitionSeconds = 0.020;
+
     void prepare(double rate, int channels, size_t maximumFrames) {
         channels_ = channels > 1 ? 2 : 1;
         classic_.prepare(rate, channels_, maximumFrames);
         headphones_.prepare(rate, channels_);
-        step_ = 1.0f / std::max(1.0f, static_cast<float>(rate * 0.005));
+        step_ = 1.0f / std::max(1.0f, static_cast<float>(rate * kTransitionSeconds));
         initialized_ = false;
         live_ = {};
         appliedIntensity_ = -1;
@@ -118,10 +123,10 @@ private:
                 headphones_.setIntensity(live_.intensity);
                 appliedIntensity_ = live_.intensity;
             }
+            // Commercial 12.0 semantics: the Headphones engine is driven by Intensity
+            // only. Volume belongs to the Classic engine; build 25 added an unrequested
+            // whole-signal attenuation here, removed in build 26.
             headphones_.process(planes, channels, frames);
-            const float gain = std::clamp(live_.volume / 100.0f, 0.0f, 1.0f);
-            if (gain != 1) for (int c = 0; c < channels; ++c)
-                for (size_t i = 0; i < frames; ++i) planes[c][i] *= gain;
         } else {
             classic_.setParameters(live_.intensity, live_.sweep, live_.width, live_.balance, live_.volume);
             classic_.setEnabled(true);

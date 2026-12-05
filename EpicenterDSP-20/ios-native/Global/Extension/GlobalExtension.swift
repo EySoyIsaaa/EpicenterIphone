@@ -17,8 +17,9 @@ final class GlobalExtension: MediaDeviceExtension, RealtimeSampleHandling {
     private var sessionID: String?
     private var preparingExit = false
     /// Build 26 callback diagnostics (YouTube Music investigation). Categorical only: no
-    /// URLs, identifiers or user content are logged. Read with Console.app or
-    /// `log stream --predicate 'subsystem == "com.epicenterdsp.player.fusiondev.global"'`.
+    /// URLs, identifiers or user content are logged. Read with Console.app (select the
+    /// iPhone, filter `subsystem:com.epicenterdsp.player.fusiondev.global`) or
+    /// `log collect --device` and open the archive in Console.
     private var callbackCounts: [String: Int] = [:]
     private let traceLock = NSLock()  // callbacks may arrive on different queues
     private func trace(_ callback: String, _ detail: String = "") {

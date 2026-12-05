@@ -84,11 +84,12 @@ La extensión registra en `os_log`, con subsistema `com.epicenterdsp.player.fusi
 
 Para capturar los registros, con el iPhone conectado al Mac:
 
-```
-log stream --device --predicate 'subsystem == "com.epicenterdsp.player.fusiondev.global"' --level info
-```
+1. Abre Console.app y selecciona el iPhone en la barra lateral.
+2. Pulsa **Iniciar transmisión** y filtra por `subsystem:com.epicenterdsp.player.fusiondev.global`.
+3. Activa Acción › Incluir mensajes de información.
+4. Reproduce en YouTube Music y elige EpicenterDSP Global.
 
-(o Console.app filtrando por ese subsistema).
+Si se cerró la sesión de Console, se puede recuperar después con `sudo log collect --device --last 10m --output ~/Desktop/epicenter.logarchive` y abrir el archivo en Console.
 
 | Lo que aparece en el registro | Interpretación |
 |---|---|

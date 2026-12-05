@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 1 | Arranque en frío, Tiempo real activado, Apple Music por EpicenterDSP Global con audífonos | Suena procesado y sin eco por los audífonos. `coordinatorPhase=globalActive`. | ☐ |
 | 2 | Igual que 1 con Spotify | Igual que 1. | ☐ |
-| 3 | Igual que 1 con YouTube Music | Suena; si no, adjuntar el `log stream` de la extensión (ver EXPERIMENTS). | ☐ |
+| 3 | Igual que 1 con YouTube Music | Suena; si no, adjuntar el registro de Console.app de la extensión (ver EXPERIMENTS). | ☐ |
 | 4 | Reproducir biblioteca → pausar → activar Tiempo real → Apple Music (receta G) | Funciona igual que 1. `handoff` contiene `S:stopIO M:withdrawn D:deactivated+released`. | ☐ |
 | 5 | Repetir 4 con las recetas 25, D, E y F | Anotar cuáles funcionan. Base para decidir la receta final. | ☐ |
 | 6 | Con Tiempo real activo, pulsar Play en la biblioteca | No suena Local. Alerta “Audio en uso” con botón a Tiempo real. | ☐ |

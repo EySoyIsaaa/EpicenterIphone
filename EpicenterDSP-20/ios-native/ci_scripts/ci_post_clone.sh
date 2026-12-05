@@ -12,7 +12,11 @@ if [[ -z ${CI_BUILD_ID:-} ]]; then
 fi
 cd "$(dirname "$0")/.."
 
-team=${CI_TEAM_ID:-${EPICENTER_TEAM:-}}
+# Prefer the explicitly configured workflow value; use Apple's value only if valid.
+team=${EPICENTER_TEAM:-}
+if [[ ! $team =~ ^[A-Z0-9]{10}$ ]]; then
+    team=${CI_TEAM_ID:-}
+fi
 if [[ ! $team =~ ^[A-Z0-9]{10}$ ]]; then
     echo "error: falta el Team ID. Añade la variable de entorno EPICENTER_TEAM al flujo de Xcode Cloud." >&2
     exit 1

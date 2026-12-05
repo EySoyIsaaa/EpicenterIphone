@@ -59,7 +59,7 @@ root="$(cd .. && pwd)/.dev-build"
 scheme=EpicenterDSP-20
 product="EpicenterDSP.app"
 bundle=com.epicenterdsp.player
-build=26
+build=27
 case "$mode" in
     --install-reference|--build-reference)
         mkdir -p "$root"

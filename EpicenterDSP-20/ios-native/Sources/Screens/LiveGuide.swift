@@ -76,8 +76,8 @@ private enum LiveGuideStep: Int, CaseIterable, Identifiable {
             return L("Toca el icono de AirPlay en el control de música y selecciona «EpicenterDSP Global» como salida.",
                      "Tap the AirPlay icon on the music control and select “EpicenterDSP Global” as the output.")
         case .play:
-            return L("Apple Music, Spotify y YouTube Music suenan con Epicenter, EQ y efectos por tus audífonos, el auto o el altavoz.",
-                     "Apple Music, Spotify and YouTube Music play with Epicenter, EQ and effects through your headphones, car or speaker.")
+            return L("Apple Music, Spotify, YouTube y muchas apps más suenan con Epicenter, EQ y efectos por tus audífonos, el auto o el altavoz.",
+                     "Apple Music, Spotify, YouTube and many more apps play with Epicenter, EQ and effects through your headphones, car or speaker.")
         }
     }
 
@@ -441,7 +441,7 @@ private struct SignalFlow: View {
                 VStack(spacing: 10) {
                     source("Apple Music")
                     source("Spotify")
-                    source("YouTube Music")
+                    source("YouTube")
                 }
                 FlowDots(phase: p)
                 ZStack {

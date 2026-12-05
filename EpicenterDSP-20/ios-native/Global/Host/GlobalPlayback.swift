@@ -422,7 +422,7 @@ final class GlobalPlayback: ObservableObject {
             effects.applyEQ(enabled: configuration.eqEnabled, gains: configuration.bands.map(Float.init))
         }
         if appliedSettings?.preamp != configuration.preamp {
-            effects.applyPreamp(Float(configuration.preamp), animated: engine?.isRunning == true)
+            effects.applyPreamp(Float(configuration.preamp))
         }
         if appliedSettings?.reverb != configuration.reverb || appliedSettings?.reverbAmount != configuration.reverbAmount {
             effects.applyReverb(enabled: configuration.reverb, amount: Float(configuration.reverbAmount))

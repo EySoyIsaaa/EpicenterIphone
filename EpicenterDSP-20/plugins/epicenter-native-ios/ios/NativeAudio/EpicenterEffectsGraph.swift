@@ -32,12 +32,11 @@ final class EpicenterEffectsGraph {
         applyHall(enabled: false, amount: 0)
     }
 
-    func applyPreamp(_ db: Float, animated: Bool) {
-        if animated, let gain = preampNode.auAudioUnit.parameterTree?.parameter(withAddress: AUParameterAddress(kAUNBandEQParam_GlobalGain)) {
-            preampNode.auAudioUnit.scheduleParameterBlock(AUEventSampleTimeImmediate, 256, gain.address, db)
-        } else {
-            preampNode.globalGain = db
-        }
+    /// Same path the EQ already uses for its headroom (`globalGain`), so it also applies while
+    /// the engine is running. The ramped `scheduleParameterBlock` event was being ignored by
+    /// the bridged N-band EQ, so the slider only took effect when the engine was rebuilt.
+    func applyPreamp(_ db: Float) {
+        preampNode.globalGain = db
     }
 
     private func configureEQNode() {

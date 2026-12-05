@@ -496,7 +496,7 @@ final class NativeAudioEngine {
 
     func setPreamp(_ db: Double) -> [String: Any] {
         preampDB = DSPConfiguration.clampedPreamp(db)
-        effects.applyPreamp(preampDB, animated: engine.isRunning)
+        effects.applyPreamp(preampDB)
         return eqState()
     }
 

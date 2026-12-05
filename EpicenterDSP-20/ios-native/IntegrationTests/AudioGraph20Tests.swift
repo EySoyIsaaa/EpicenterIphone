@@ -52,7 +52,7 @@ final class AudioGraph20Tests: XCTestCase {
         effects.connect(player, to: engine, format: format)
         try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
         let gains = EpicenterEqualizer.frequencies.map { $0 == 100 ? Float(8) : Float(0) }
-        effects.applyPreamp(preamp, animated: false)
+        effects.applyPreamp(preamp)
         effects.applyEQ(enabled: eq, gains: gains)
         effects.applyReverb(enabled: reverb, amount: 100)
         effects.applyHall(enabled: hall, amount: 100)

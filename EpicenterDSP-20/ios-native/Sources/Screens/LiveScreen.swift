@@ -240,7 +240,7 @@ private struct LiveConnection: View {
                 .foregroundStyle(Theme.textMuted)
                 .textCase(.uppercase)
             HStack(spacing: 8) {
-                ForEach(["Apple Music", "Spotify", "YouTube Music"], id: \.self) { name in
+                ForEach(["Apple Music", "Spotify", "YouTube"], id: \.self) { name in
                     Text(name)
                         .font(.footnote.weight(.semibold))
                         .lineLimit(1)
@@ -251,6 +251,10 @@ private struct LiveConnection: View {
                         .glassEffect(.regular, in: Capsule())
                 }
             }
+            Text(L("Y muchas más", "And many more"))
+                .font(.footnote)
+                .foregroundStyle(Theme.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .accessibilityElement(children: .combine)
     }

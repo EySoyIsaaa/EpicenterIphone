@@ -1,117 +1,113 @@
-# EpicenterDSP Player para iOS
+# EpicenterDSP para iPhone
 
-Reproductor local de música para iPhone y iPad con una interfaz React y un
-motor de audio completamente nativo en iOS. La aplicación conserva la
-portabilidad de Capacitor para la interfaz, pero la reproducción, biblioteca,
-procesamiento DSP y controles del sistema se ejecutan con tecnologías de Apple.
+Reproductor de música **100 % nativo para iOS** (SwiftUI + AVAudioEngine) con el motor
+**Epicenter DSP**: Epicenter Classic y Headphones, ecualizador de 31 bandas, Preamp, efectos,
+letras sincronizadas y **Tiempo real**, que aplica el DSP al audio de otras apps (Apple Music,
+Spotify, YouTube…) a través de una extensión MediaDevice de iOS 27.
 
-## Funciones principales
+**Versión actual:** 20.0 (build 28) · iOS 15.6 o posterior · Tiempo real requiere iOS 27.
 
-- Importación manual de archivos de audio desde el selector de documentos.
-- Biblioteca local persistente con SQLite.
-- Reproducción nativa con `AVAudioEngine`.
-- Epicenter DSP con modos Car Audio y Audífonos.
-- Ecualizador gráfico de 31 bandas.
-- Reverb y Concert Hall.
-- Detección de metadatos Hi-Res y Auto-EQ.
-- Audio en segundo plano, Now Playing y controles remotos.
-- Interfaz en español e inglés.
-- Integración CarPlay en desarrollo.
+> Repositorio privado y software propietario. Consulta [LICENSE](LICENSE) y
+> [SECURITY.md](SECURITY.md).
 
-La aplicación trabaja con archivos importados por el usuario. No intenta
-procesar canciones protegidas por DRM ni audio perteneciente a otras apps.
-
-## Arquitectura
+## Estructura
 
 ```text
-React + TypeScript + Vite
-            |
-        Capacitor 6
-            |
-   EpicenterNativeIos Pod
-            |
-Swift + Objective-C++ + C++17
-            |
-AVFoundation / MediaPlayer / SQLite
+EpicenterIphone/
+├── EpicenterDSP-20/              App de iOS (la que se compila y se sube a Xcode Cloud)
+│   ├── ios-native/               Proyecto de Xcode (especificaciones XcodeGen) y código SwiftUI
+│   │   ├── Sources/              Pantallas, componentes y servicios de la app
+│   │   ├── Global/               Tiempo real: extensión MediaDevice, host y enlace local autenticado
+│   │   ├── Support/              Info.plist, iconos y manifiesto de privacidad
+│   │   ├── Tests/                Pruebas portables (C++ y Swift)
+│   │   ├── IntegrationTests/     Pruebas de integración en simulador
+│   │   ├── UITests/              Pruebas de interfaz
+│   │   ├── RoutingLabTests/      Arranque aislado del host Global
+│   │   ├── ci_scripts/           Script de Xcode Cloud (ci_post_clone.sh)
+│   │   └── project*.yml          Variantes del proyecto (local, Global, Intel, Xcode Cloud, labs)
+│   ├── plugins/epicenter-native-ios/ios/
+│   │   ├── DSP/                  Núcleo Epicenter DSP en C++ y puente Objective-C++
+│   │   ├── NativeAudio/          Motor de reproducción, biblioteca SQLite, cola, Auto-EQ
+│   │   └── CarPlay/              Integración con CarPlay
+│   ├── fusion/                   Letras (LRC/TTML, pugixml) y experimento PCM de Tiempo real
+│   ├── scripts/                  Compilación en dispositivo y verificación de regresiones
+│   ├── docs/                     Arquitectura, builds 24–26, pruebas físicas e integridad
+│   └── ABRIR_APP_NATIVA.command  Genera y abre el proyecto en Xcode
+├── tools/epicenter-lab/          Laboratorio offline para probar cambios del DSP con canciones
+├── docs/historico/               Hoja de ruta y changelog de la app anterior (Capacitor)
+├── .github/                      CI, Dependabot y propietarios del código
+├── SECURITY.md                   Política de seguridad y cómo reportar vulnerabilidades
+└── LICENSE                       Licencia propietaria
 ```
 
-Directorios principales:
+## Compilar y ejecutar
 
-- `client/`: interfaz React y bridge TypeScript.
-- `plugins/epicenter-native-ios/`: fuente nativa compilada del plugin iOS.
-- `ios/App/`: workspace y configuración de Xcode.
-- `docs/migration/`: documentación técnica de la migración nativa.
-- `epicenter-lab/`: herramientas de análisis y validación del DSP.
-- `server/` y `shared/`: servicios web opcionales y tipos compartidos.
-- `android/`: implementación histórica y referencia para Android.
-
-## Requisitos
-
-- macOS.
-- Xcode 15 o posterior.
-- iOS Deployment Target 15.6.
-- Node.js 24 LTS recomendado; mínimo `22.12.0`.
-- pnpm `10.4.1`.
-- CocoaPods.
-
-Consulta [COMANDOS_MAC_XCODE.txt](COMANDOS_MAC_XCODE.txt) para preparar una
-Mac nueva paso a paso.
-
-## Instalación
+Requisitos: Mac con Xcode (SDK de iPhoneOS 27 para Tiempo real) y XcodeGen.
 
 ```bash
-pnpm install --frozen-lockfile
-pnpm build
-pnpm exec cap sync ios
-
-cd ios/App
-pod install
-open App.xcworkspace
+brew install xcodegen
 ```
 
-Abre siempre `App.xcworkspace`, no `App.xcodeproj`.
-
-Para ejecutar en un iPhone físico, inicia sesión en Xcode, selecciona tu Team
-en **Signing & Capabilities** y utiliza un Bundle Identifier perteneciente a
-tu cuenta.
-
-## Validación
+App completa con Tiempo real (la que se publica):
 
 ```bash
-pnpm check
-pnpm test
-pnpm build
-node scripts/verify-ios-native-plugin.mjs
+bash EpicenterDSP-20/ABRIR_APP_NATIVA.command --global
 ```
 
-El workflow de GitHub Actions ejecuta typecheck, las pruebas y el build web en
-cada pull request.
+Edición local sin extensión, para el simulador:
 
-La compilación completa de Xcode requiere macOS y debe validarse además en un
-iPhone físico para probar audio en segundo plano, cambios de ruta y controles
-remotos.
+```bash
+bash EpicenterDSP-20/ABRIR_APP_NATIVA.command
+```
 
-## Variables opcionales
+Compilar o instalar en un iPhone desde la terminal:
 
-La ruta iOS local no necesita secretos para compilar. Las funciones web y de
-servidor pueden configurarse copiando `.env.example` a `.env`; nunca publiques
-el archivo `.env` real.
+```bash
+bash EpicenterDSP-20/scripts/global-device.sh --build
+```
 
-## CarPlay
+```bash
+EPICENTER_TEAM=TU_TEAM_ID bash EpicenterDSP-20/scripts/global-device.sh --install
+```
 
-El código del scene delegate está incluido, pero una distribución con CarPlay
-requiere que Apple conceda el entitlement
-`com.apple.developer.carplay-audio` y que el perfil de firma lo contenga.
+Los proyectos `.xcodeproj` se generan a partir de los `project*.yml` y no se versionan.
+Guía detallada: [EpicenterDSP-20/docs/DEVELOPMENT_SETUP.md](EpicenterDSP-20/docs/DEVELOPMENT_SETUP.md) ·
+[firma y pruebas](EpicenterDSP-20/docs/EPICENTERDSP_20.md).
 
-## Documentación técnica
+## Xcode Cloud
 
-- [Validación del plugin en Xcode](docs/migration/IOS_XCODE_VALIDATION.md)
-- [Grafo de audio iOS](docs/migration/IOS_AUDIO_GRAPH.md)
-- [Mapa del Epicenter DSP](docs/migration/EPICENTER_DSP_PORT_MAP.md)
-- [Reproducción en segundo plano](docs/migration/IOS_BACKGROUND_PLAYBACK.md)
-- [Estrategia de importación](docs/migration/IOS_IMPORT_STRATEGY.md)
-- [Referencia para portar el modo Audífonos a Android](docs/android/HEADPHONES_PORT.md)
+El flujo ejecuta `EpicenterDSP-20/ios-native/ci_scripts/ci_post_clone.sh`, que genera
+`EpicenterDSP-20-Global-Intel.xcodeproj` desde `project-xcode-cloud.yml`. El Team ID llega
+por la variable de entorno `EPICENTER_TEAM` del flujo; nunca se guarda en git. No muevas ni
+renombres la carpeta `EpicenterDSP-20` sin actualizar antes el flujo en App Store Connect.
 
-## Licencia
+## Pruebas
 
-Distribuido bajo la [licencia MIT](LICENSE).
+Pruebas portables del DSP, las letras, el puente comercial y el enlace Global (cualquier
+máquina con `clang++` y Python 3):
+
+```bash
+python3 EpicenterDSP-20/scripts/verify_fusion.py
+```
+
+En GitHub Actions:
+
+- **Checks** (cada push y PR): escaneo de secretos con gitleaks; validación de scripts,
+  plists y especificaciones; pruebas portables en C++ y Swift; compilación del laboratorio DSP.
+- **EpicenterDSP Global iOS** (PR que tocan `EpicenterDSP-20/`): compilación para iPhone y
+  pruebas de audio, migración, letras, navegación y enlace Global en el simulador.
+
+## Seguridad
+
+- El enlace de audio de Tiempo real exige un handshake mutuo HMAC-SHA256 con una clave
+  por instalación guardada en el Keychain compartido por la app y la extensión.
+- Las builds Release no registran títulos, rutas ni URLs de la biblioteca.
+- La app y la extensión incluyen manifiestos de privacidad: sin rastreo ni recogida de datos.
+
+Detalles y cómo reportar un problema: [SECURITY.md](SECURITY.md).
+
+## Versiones anteriores
+
+La app híbrida React/Capacitor (v7), el servidor web opcional y la versión Android se
+retiraron del repositorio el 7 de diciembre de 2026. Siguen disponibles en el historial de
+git y en la etiqueta [`legacy-capacitor`](../../tree/legacy-capacitor).

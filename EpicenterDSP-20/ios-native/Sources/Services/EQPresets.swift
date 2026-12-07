@@ -1,4 +1,4 @@
-// Presets from client/src/audio/autoPresetSelector.ts.
+// Presets from client/src/audio/autoPresetSelector.ts (Capacitor app, tag legacy-capacitor).
 extension EQPreset {
     static let all: [Self] = [
         .init(name: "HiFi Neutral", gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preamp: -3),

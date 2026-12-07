@@ -1,116 +1,68 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# IDE and editors
-.idea/
-.vscode/
-.codex/
-.claude/settings.local.json
-.gitconfig
-
-# Dependencies
-node_modules/
-/.pnp
-.pnp.js
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
-
-# Testing
-/coverage
-
-# Build output
-/build
-dist/
-*.tsbuildinfo
-.cache/
-
-# Environment files and secrets
+# ── Secretos y firma: nunca se versionan ─────────────────────────────────────────────
 .env
 *.env
 *.env.*
-!.env.example
 *token.json*
 *credentials.json*
 *.pem
+*.p8
 *.p12
 *.pfx
-*.mobileprovision
 *.cer
 *.key
-*.jks
-*.keystore
-key.properties
-GoogleService-Info.plist
-google-services.json
-.npmrc
-.netrc
+*.mobileprovision
+*.provisionprofile
 Secrets.xcconfig
 *.private.xcconfig
+GoogleService-Info.plist
+.netrc
+.npmrc
 id_rsa*
+id_ed25519*
 
-# Logs and debug files
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
-dump.rdb
-
-# System files
-.DS_Store
-Thumbs.db
-
-# Python
-__pycache__/
-*.pyc
-venv/
-.venv/
-
-# Archives and large binaries
-**/*.zip
-**/*.tar.gz
-**/*.tar
-**/*.tgz
-*.pack
-*.deb
-*.dylib
-*.jar
-
-# iOS / Capacitor generated
-ios/App/Pods/
-ios/App/App/public/
-ios/App/*.xcworkspace/xcuserdata/
-ios/App/*.xcodeproj/xcuserdata/
+# ── Xcode y builds locales ───────────────────────────────────────────────────────────
+*.xcodeproj/
 **/xcuserdata/
 *.xcuserstate
+*.xcworkspace/
+DerivedData/
+.dev-build/
+build/
 *.xcarchive
 *.xcresult
 *.ipa
 *.dSYM/
 *.dSYM.zip
-DerivedData/
 
-# Android generated
-android/.gradle/
-android/app/build/
-android/build/
-android/local.properties
+# ── Laboratorio DSP: se versiona el código, no el audio ni los binarios ──────────────
+tools/epicenter-lab/output/
+tools/epicenter-lab/*.exe
+tools/epicenter-lab/*.flac
+tools/epicenter-lab/*.mp3
+tools/epicenter-lab/*.wav
+tools/epicenter-lab/*.m4a
+tools/epicenter-lab/*.ogg
+tools/epicenter-lab/epicenter_lab
+tools/epicenter-lab/epicenter_drop
 
-# Epicenter lab: keep the source, ignore audio, binaries and rendered output
-epicenter-lab/output/
-epicenter-lab/*.exe
-epicenter-lab/*.flac
-epicenter-lab/*.mp3
-epicenter-lab/*.wav
-epicenter-lab/*.m4a
-epicenter-lab/*.ogg
+# ── Sistema, editores y herramientas ─────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.codex/
+.claude/settings.local.json
+.gitconfig
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+*.log
 
-# Scratch / tooling leftovers
-.emergent/
-.manus-logs/
-basura_para_borrar_manual/
-epicenter audifonos/
-
-# Deployment
-.vercel
+# ── Archivos comprimidos y binarios grandes ──────────────────────────────────────────
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.dylib

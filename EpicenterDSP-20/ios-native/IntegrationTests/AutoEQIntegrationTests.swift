@@ -101,7 +101,7 @@ final class AutoEQIntegrationTests: XCTestCase {
     private static func track(id: String, url: URL, sampleRate: Int, durationMs: Int) -> NativeTrack {
         NativeTrack(
             id: id, stableId: id, title: "Auto EQ deterministic", artist: "Test", album: nil,
-            durationMs: durationMs, fileName: url.lastPathComponent, fileExtension: "caf", codec: "pcm",
+            durationMs: Int64(durationMs), fileName: url.lastPathComponent, fileExtension: "caf", codec: "pcm",
             qualityClass: "lossless", sourceUri: url.path, originalUrl: url.path, playbackUrl: url.path,
             optimizedUrl: nil, optimizedForPlayback: false, optimizationStatus: "ready", optimizationError: nil,
             originalBitDepth: 32, originalSampleRate: sampleRate, originalBitrate: nil, originalFormat: "caf",

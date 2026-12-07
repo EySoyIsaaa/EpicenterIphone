@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Mantiene al día (y avisa de vulnerabilidades en) las acciones de los workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

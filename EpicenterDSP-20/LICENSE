@@ -1,21 +1,25 @@
-MIT License
+Copyright (c) 2026 EySoyIsaaa. Todos los derechos reservados.
 
-Copyright (c) 2026 EySoyIsaaa
+Este repositorio y todo su contenido (código fuente, motor Epicenter DSP, presets,
+documentación, diseños y recursos gráficos) son software propietario y confidencial.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Queda prohibido copiar, modificar, distribuir, sublicenciar, publicar o usar este
+software, total o parcialmente, sin la autorización previa y por escrito del titular.
+El acceso al repositorio no concede ninguna licencia.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Componentes de terceros incluidos, que conservan su propia licencia:
+- pugixml: EpicenterDSP-20/fusion/lyrics/vendor/pugixml/LICENSE.md (MIT).
+- Enlace MediaDevice adaptado de ios27-media-device-passthrough (nemut.ai):
+  EpicenterDSP-20/ios-native/Global/LICENSE-MIT-0 (MIT-0).
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Las versiones publicadas antes del 7 de diciembre de 2026 bajo licencia MIT conservan
+esa licencia únicamente para las copias obtenidas en ese momento.
+
+---
+
+Copyright (c) 2026 EySoyIsaaa. All rights reserved.
+
+This repository and all of its contents are proprietary and confidential. No part of it
+may be copied, modified, distributed, sublicensed, published or used without the prior
+written permission of the copyright holder. Access to the repository grants no license.
+Third-party components listed above remain under their own licenses.

@@ -6,10 +6,19 @@ NS_ASSUME_NONNULL_BEGIN
 #define MDP_LINK_PORT 47219
 #define MDP_LINK_HOST "127.0.0.1"
 
+/// Every loopback connection must complete a mutual HMAC-SHA256 challenge before any PCM
+/// crosses it, so other apps on the device can neither receive the routed audio, inject
+/// samples nor hold the link. The 32-byte key is random per installation and lives in the
+/// keychain access group shared by the host app and the extension (see the entitlements).
+/// Tests may install a fixed key; pass nil to return to the keychain key.
+FOUNDATION_EXPORT void MDPLinkUseKeyForTesting(NSData *_Nullable key);
+
 @interface MDPLinkSender : NSObject
 @property (class, readonly) MDPLinkSender *shared;
 @property (nonatomic, readonly) BOOL connected;
 @property (nonatomic, readonly) uint64_t sentFrames;
+/// Handshakes the sender abandoned: no key, wrong server proof, timeout or a closed peer.
+@property (nonatomic, readonly) uint64_t authFailures;
 - (void)start;
 - (void)stop;
 - (void)pushInterleaved:(const float *)samples frames:(uint32_t)frames channels:(uint32_t)channels;
@@ -20,7 +29,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL listening;
 @property (nonatomic, readonly) int lastListenErrno;
 @property (nonatomic, readonly) uint64_t lastPacketMilliseconds;
+/// YES only for a peer that completed the authenticated handshake.
 @property (nonatomic, readonly) BOOL hasPeer;
+/// Connections rejected before they could deliver PCM (bad proof, timeout, no key).
+@property (nonatomic, readonly) uint64_t authFailures;
 @property (nonatomic, readonly) uint64_t receivedFrames;
 @property (nonatomic, readonly) uint64_t receivedBuffers;
 @property (nonatomic, readonly) uint64_t overruns;

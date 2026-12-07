@@ -35,9 +35,12 @@ targets:
     deploymentTarget: "27.0"
     sources:
       - path: Global/Extension
-        excludes: ["*.plist", "*.entitlements"]
+        excludes: ["*.plist", "*.entitlements", "*.xcprivacy"]
+      - path: Global/Extension/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Global/Shared
     dependencies:
+      - sdk: Security.framework
       - sdk: MediaDevice.framework
       - sdk: CoreAudio.framework
       - sdk: AudioToolbox.framework

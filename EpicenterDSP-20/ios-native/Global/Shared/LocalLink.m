@@ -16,6 +16,9 @@
 #import <string.h>
 #import <os/log.h>
 #import <stdatomic.h>
+#import <os/lock.h>
+#import <Security/Security.h>
+#import <CommonCrypto/CommonHMAC.h>
 
 static os_log_t MDPLinkLog(void) {
     static os_log_t l;
@@ -23,6 +26,112 @@ static os_log_t MDPLinkLog(void) {
     dispatch_once(&once, ^{ l = os_log_create("com.epicenterdsp.player.fusiondev.global", "link"); });
     return l;
 }
+
+// ── Authenticated handshake ──────────────────────────────────────────────────────────
+// Loopback is shared by every app on the device, so a connection proves knowledge of the
+// per-installation key before any PCM is exchanged:
+//   host → extension  challenge: magic (8) + server nonce (16)
+//   extension → host  response:  client nonce (16) + HMAC(key, "C", server, client) (32)
+//   host → extension  proof:     HMAC(key, "S", client, server) (32)
+// The extension streams only after verifying the proof (no audio reaches a port squatter);
+// the host admits PCM only from a peer whose response verified (no injection), and an
+// unauthenticated connection is dropped after the timeout (it cannot hold the link).
+#define LINK_HELLO_MAGIC UINT64_C(0x455043484c4f3031)
+#define LINK_KEY_BYTES 32
+#define LINK_NONCE_BYTES 16
+#define LINK_MAC_BYTES CC_SHA256_DIGEST_LENGTH
+#define LINK_CHALLENGE_BYTES (sizeof(uint64_t) + LINK_NONCE_BYTES)
+#define LINK_RESPONSE_BYTES (LINK_NONCE_BYTES + LINK_MAC_BYTES)
+#define LINK_HANDSHAKE_TIMEOUT_NS (1000 * NSEC_PER_MSEC)
+#define LINK_RETRY_AFTER_FAILURE_NS (1000 * NSEC_PER_MSEC)
+
+static NSString *const MDPLinkKeyService = @"com.epicenterdsp.global.link";
+static NSString *const MDPLinkKeyAccount = @"link-key-v1";
+static os_unfair_lock MDPLinkKeyLock = OS_UNFAIR_LOCK_INIT;
+static NSData *MDPLinkTestingKey;
+static NSData *MDPLinkCachedKey;
+
+void MDPLinkUseKeyForTesting(NSData *key) {
+    os_unfair_lock_lock(&MDPLinkKeyLock);
+    MDPLinkTestingKey = key.length == LINK_KEY_BYTES ? [key copy] : nil;
+    os_unfair_lock_unlock(&MDPLinkKeyLock);
+}
+
+static NSData *MDPLinkReadStoredKey(void) {
+    // No access group: the query searches every group of the process, and the shared group
+    // is the first keychain-access-groups entry of both the host and the extension.
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: MDPLinkKeyService,
+        (__bridge id)kSecAttrAccount: MDPLinkKeyAccount,
+        (__bridge id)kSecReturnData: @YES,
+        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
+    };
+    CFTypeRef result = NULL;
+    const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+    if (status == errSecSuccess) {
+        NSData *key = CFBridgingRelease(result);
+        if ([key isKindOfClass:NSData.class] && key.length == LINK_KEY_BYTES) return key;
+        os_log_error(MDPLinkLog(), "link key has an invalid length");
+        return nil;
+    }
+    if (status != errSecItemNotFound) os_log_error(MDPLinkLog(), "link key read failed status=%d", (int)status);
+    return nil;
+}
+
+static NSData *MDPLinkCreateStoredKey(void) {
+    uint8_t bytes[LINK_KEY_BYTES];
+    if (SecRandomCopyBytes(kSecRandomDefault, sizeof(bytes), bytes) != errSecSuccess) return nil;
+    NSData *key = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+    NSDictionary *item = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: MDPLinkKeyService,
+        (__bridge id)kSecAttrAccount: MDPLinkKeyAccount,
+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        (__bridge id)kSecValueData: key,
+    };
+    const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)item, NULL);
+    if (status == errSecSuccess) return key;
+    if (status == errSecDuplicateItem) return MDPLinkReadStoredKey(); // the other side won the race
+    os_log_error(MDPLinkLog(), "link key store failed status=%d", (int)status);
+    return nil;
+}
+
+/// Never called on the render thread: only from the link queues.
+static NSData *MDPLinkKey(void) {
+    os_unfair_lock_lock(&MDPLinkKeyLock);
+    NSData *key = MDPLinkTestingKey ?: MDPLinkCachedKey;
+    os_unfair_lock_unlock(&MDPLinkKeyLock);
+    if (key) return key;
+    key = MDPLinkReadStoredKey() ?: MDPLinkCreateStoredKey();
+    if (!key) return nil; // e.g. before the first unlock: retried on the next connection
+    os_unfair_lock_lock(&MDPLinkKeyLock);
+    if (!MDPLinkCachedKey) MDPLinkCachedKey = key;
+    key = MDPLinkTestingKey ?: MDPLinkCachedKey;
+    os_unfair_lock_unlock(&MDPLinkKeyLock);
+    return key;
+}
+
+static void MDPLinkMAC(NSData *key, uint8_t role, const uint8_t *first, const uint8_t *second, uint8_t *out) {
+    static const char label[] = "EpicenterDSP Global link v1";
+    CCHmacContext context;
+    CCHmacInit(&context, kCCHmacAlgSHA256, key.bytes, key.length);
+    CCHmacUpdate(&context, label, sizeof(label) - 1);
+    CCHmacUpdate(&context, &role, 1);
+    CCHmacUpdate(&context, first, LINK_NONCE_BYTES);
+    CCHmacUpdate(&context, second, LINK_NONCE_BYTES);
+    CCHmacFinal(&context, out);
+}
+
+static bool MDPLinkEqual(const uint8_t *a, const uint8_t *b, size_t length) {
+    uint8_t difference = 0;
+    for (size_t i = 0; i < length; i++) difference |= a[i] ^ b[i];
+    return difference == 0;
+}
+
+static uint64_t MDPLinkNow(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+typedef NS_ENUM(int, MDPLinkAuth) { MDPLinkAwaitChallenge, MDPLinkAwaitProof, MDPLinkReady };
 
 #define MDP_LINK_CHUNK_BYTES (GLOBAL_LINK_HEADER_BYTES + GLOBAL_LINK_MAX_SAMPLES * sizeof(float))
 
@@ -42,6 +151,13 @@ static os_log_t MDPLinkLog(void) {
     size_t _txLen;
     size_t _txOff;
     uint32_t _txSamples;
+    // Handshake state, sender queue only.
+    MDPLinkAuth _auth;
+    uint8_t _hs[LINK_CHALLENGE_BYTES > LINK_MAC_BYTES ? LINK_CHALLENGE_BYTES : LINK_MAC_BYTES];
+    size_t _hsLen;
+    uint8_t _serverNonce[LINK_NONCE_BYTES], _clientNonce[LINK_NONCE_BYTES];
+    uint64_t _hsDeadline, _retryAfter;
+    _Atomic uint64_t _authFailures;
 }
 
 + (MDPLinkSender *)shared {
@@ -61,8 +177,23 @@ static os_log_t MDPLinkLog(void) {
     return self;
 }
 
-- (BOOL)connected { return _fd >= 0; }
+- (BOOL)connected { return _fd >= 0 && _auth == MDPLinkReady; }
 - (uint64_t)sentFrames { return _sentFrames; }
+- (uint64_t)authFailures { return _authFailures; }
+
+/// Sender queue only.
+- (void)dropLink:(BOOL)authFailure {
+    if (_fd >= 0) { close(_fd); _fd = -1; }
+    _connecting = NO;
+    _auth = MDPLinkAwaitChallenge;
+    _hsLen = 0;
+    _txLen = _txOff = 0;
+    _txSamples = 0;
+    if (authFailure) {
+        _authFailures++;
+        _retryAfter = MDPLinkNow() + LINK_RETRY_AFTER_FAILURE_NS;
+    }
+}
 
 - (void)start {
     if (_running) return;
@@ -70,7 +201,9 @@ static os_log_t MDPLinkLog(void) {
     _txLen = _txOff = 0;
     _txSamples = 0;
     _sentFrames = 0;
+    _authFailures = 0;
     _running = YES;
+    dispatch_async(_q, ^{ (void)MDPLinkKey(); }); // warm the keychain read before the handshake
     _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _q);
     dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC, 2 * NSEC_PER_MSEC);
     __weak typeof(self) weak = self;
@@ -83,10 +216,8 @@ static os_log_t MDPLinkLog(void) {
     _running = NO;
     if (_timer) { dispatch_source_cancel(_timer); _timer = nil; }
     dispatch_sync(_q, ^{
-        if (self->_fd >= 0) { close(self->_fd); self->_fd = -1; }
-        self->_connecting = NO;
-        self->_txLen = self->_txOff = 0;
-        self->_txSamples = 0;
+        [self dropLink:NO];
+        self->_retryAfter = 0;
     });
     os_log(MDPLinkLog(), "sender stopped sent=%llu", (unsigned long long)_sentFrames);
 }
@@ -108,6 +239,7 @@ static os_log_t MDPLinkLog(void) {
 
 - (void)ensureConnected {
     if (_fd < 0) {
+        if (MDPLinkNow() < _retryAfter) return;
         const int fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0) return;
         const int one = 1, socketLimit = 16384;
@@ -125,20 +257,84 @@ static os_log_t MDPLinkLog(void) {
         if (result != 0 && errno != EINPROGRESS) { close(fd); return; }
         _fd = fd;
         _connecting = result != 0;
+        _auth = MDPLinkAwaitChallenge;
+        _hsLen = 0;
+        _hsDeadline = MDPLinkNow() + LINK_HANDSHAKE_TIMEOUT_NS;
         _r = atomic_load_explicit(&_w, memory_order_acquire);
         _txLen = _txOff = 0;
         _txSamples = 0;
     }
     if (!_connecting) return;
     struct pollfd pending = { .fd = _fd, .events = POLLOUT };
-    if (poll(&pending, 1, 0) <= 0) return;
+    if (poll(&pending, 1, 0) <= 0) {
+        if (MDPLinkNow() > _hsDeadline) [self dropLink:NO];
+        return;
+    }
     int error = 0;
     socklen_t length = sizeof(error);
     if (getsockopt(_fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0 || error != 0) {
-        close(_fd);
-        _fd = -1;
+        [self dropLink:NO];
+        return;
     }
     _connecting = NO;
+}
+
+/// Runs the client side of the handshake; YES once the host proved it holds the key.
+- (BOOL)authenticate {
+    if (MDPLinkNow() > _hsDeadline) {
+        os_log_error(MDPLinkLog(), "handshake timed out");
+        [self dropLink:YES];
+        return NO;
+    }
+    const size_t need = _auth == MDPLinkAwaitChallenge ? LINK_CHALLENGE_BYTES : LINK_MAC_BYTES;
+    while (_hsLen < need) {
+        const ssize_t n = recv(_fd, _hs + _hsLen, need - _hsLen, 0);
+        if (n > 0) { _hsLen += (size_t)n; continue; }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return NO;
+        os_log_error(MDPLinkLog(), "handshake closed errno=%d", n < 0 ? errno : 0);
+        [self dropLink:YES];
+        return NO;
+    }
+    NSData *key = MDPLinkKey();
+    if (!key) {
+        os_log_error(MDPLinkLog(), "handshake has no link key");
+        [self dropLink:YES];
+        return NO;
+    }
+    if (_auth == MDPLinkAwaitChallenge) {
+        uint64_t magic;
+        memcpy(&magic, _hs, sizeof(magic));
+        if (magic != LINK_HELLO_MAGIC || SecRandomCopyBytes(kSecRandomDefault, LINK_NONCE_BYTES, _clientNonce) != errSecSuccess) {
+            os_log_error(MDPLinkLog(), "handshake challenge rejected");
+            [self dropLink:YES];
+            return NO;
+        }
+        memcpy(_serverNonce, _hs + sizeof(magic), LINK_NONCE_BYTES);
+        uint8_t response[LINK_RESPONSE_BYTES];
+        memcpy(response, _clientNonce, LINK_NONCE_BYTES);
+        MDPLinkMAC(key, 'C', _serverNonce, _clientNonce, response + LINK_NONCE_BYTES);
+        // 48 bytes on a fresh socket fit the send buffer: a short write is a broken peer.
+        if (send(_fd, response, sizeof(response), 0) != (ssize_t)sizeof(response)) {
+            [self dropLink:YES];
+            return NO;
+        }
+        _auth = MDPLinkAwaitProof;
+        _hsLen = 0;
+        return NO;
+    }
+    uint8_t expected[LINK_MAC_BYTES];
+    MDPLinkMAC(key, 'S', _clientNonce, _serverNonce, expected);
+    if (!MDPLinkEqual(expected, _hs, LINK_MAC_BYTES)) {
+        os_log_error(MDPLinkLog(), "handshake proof rejected: the listener does not hold the link key");
+        [self dropLink:YES];
+        return NO;
+    }
+    _auth = MDPLinkReady;
+    _r = atomic_load_explicit(&_w, memory_order_acquire);
+    _txLen = _txOff = 0;
+    _txSamples = 0;
+    os_log(MDPLinkLog(), "sender authenticated");
+    return YES;
 }
 
 - (BOOL)flushPending {
@@ -147,9 +343,7 @@ static os_log_t MDPLinkLog(void) {
         if (sent > 0) { _txOff += (size_t)sent; continue; }
         if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return NO;
         os_log_error(MDPLinkLog(), "send failed errno=%d", errno);
-        close(_fd); _fd = -1;
-        _txLen = _txOff = 0;
-        _txSamples = 0;
+        [self dropLink:NO];
         return NO;
     }
     if (_txSamples) { _sentFrames += _txSamples / 2; _txSamples = 0; }
@@ -160,6 +354,7 @@ static os_log_t MDPLinkLog(void) {
     if (!_running) return;
     [self ensureConnected];
     if (_fd < 0 || _connecting) return;
+    if (_auth != MDPLinkReady && ![self authenticate]) return;
 
     if (![self flushPending]) return;
 
@@ -200,7 +395,13 @@ static os_log_t MDPLinkLog(void) {
     _Atomic int _listenFd;
     int _lastListenErrno;
     _Atomic uint64_t _lastPacketMilliseconds;
-    _Atomic int _peerFd;
+    _Atomic int _peerFd;                     // authenticated peer only
+    int _pendingFd;                          // receiver queue only: connection in handshake
+    uint8_t _hs[LINK_RESPONSE_BYTES];
+    size_t _hsLen;
+    uint8_t _serverNonce[LINK_NONCE_BYTES];
+    uint64_t _hsDeadline;
+    _Atomic uint64_t _authFailures;
     dispatch_queue_t _q;
     dispatch_source_t _timer;
     float *_ring;
@@ -235,6 +436,7 @@ static os_log_t MDPLinkLog(void) {
     if ((self = [super init])) {
         _listenFd = -1;
         _peerFd = -1;
+        _pendingFd = -1;
         _q = dispatch_queue_create("com.epicenterdsp.player.fusiondev.global.link.recv", DISPATCH_QUEUE_SERIAL);
         _ring = calloc(RECV_RING_SAMPLES, sizeof(float));
         _rxBuf = calloc(1, RX_BUF_BYTES);
@@ -267,6 +469,7 @@ static os_log_t MDPLinkLog(void) {
 - (uint64_t)maxReceiveGapMicroseconds { return _maxReceiveGapMicros; }
 - (uint64_t)receiveGapsOver20ms { return _receiveGapsOver20ms; }
 - (uint64_t)peerConnections { return _peerConnections; }
+- (uint64_t)authFailures { return _authFailures; }
 
 - (void)setRouteAdmission:(BOOL)allowed {
     dispatch_sync(_q, ^{
@@ -330,9 +533,12 @@ static os_log_t MDPLinkLog(void) {
     _routeDiscardedFrames = 0;
     _receivedFrames = _receivedBuffers = _underruns = _overruns = _protocolErrors = _badSamples = 0;
     _partialUnderruns = _reprimes = _maxReceiveGapMicros = _receiveGapsOver20ms = _peerConnections = 0;
+    _authFailures = 0;
+    _hsLen = 0;
     _lowWaterFrames = UINT32_MAX;
     _lastPacketNanos = 0;
     os_log_error(MDPLinkLog(), "receiver listening port=%d", MDP_LINK_PORT);
+    dispatch_async(_q, ^{ (void)MDPLinkKey(); }); // warm the keychain read before the handshake
 
     _timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _q);
     dispatch_source_set_timer(_timer, DISPATCH_TIME_NOW, 5 * NSEC_PER_MSEC, 1 * NSEC_PER_MSEC);
@@ -346,6 +552,8 @@ static os_log_t MDPLinkLog(void) {
     if (_timer) { dispatch_source_cancel(_timer); _timer = nil; }
     dispatch_sync(_q, ^{
         if (self->_peerFd >= 0) { close(self->_peerFd); self->_peerFd = -1; }
+        if (self->_pendingFd >= 0) { close(self->_pendingFd); self->_pendingFd = -1; }
+        self->_hsLen = 0;
         if (self->_listenFd >= 0) { close(self->_listenFd); self->_listenFd = -1; }
         self->_rxLen = 0;
     });
@@ -434,23 +642,66 @@ static os_log_t MDPLinkLog(void) {
     }
 }
 
+- (void)rejectPending:(const char *)reason {
+    os_log_error(MDPLinkLog(), "peer rejected: %{public}s", reason);
+    if (_pendingFd >= 0) { close(_pendingFd); _pendingFd = -1; }
+    _hsLen = 0;
+    _authFailures++;
+}
+
+/// Accepts one connection at a time and promotes it to the peer only after its proof verifies.
+- (void)admitPeer {
+    if (_pendingFd < 0) {
+        const int c = accept(_listenFd, NULL, NULL);
+        if (c < 0) return;
+        const int one = 1, socketLimit = 32768;
+        setsockopt(c, SOL_SOCKET, SO_RCVBUF, &socketLimit, sizeof(socketLimit));
+        setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+        const int fl = fcntl(c, F_GETFL, 0);
+        if (fl < 0 || fcntl(c, F_SETFL, fl | O_NONBLOCK) < 0) { close(c); return; }
+        uint8_t challenge[LINK_CHALLENGE_BYTES];
+        const uint64_t magic = LINK_HELLO_MAGIC;
+        if (SecRandomCopyBytes(kSecRandomDefault, LINK_NONCE_BYTES, _serverNonce) != errSecSuccess) { close(c); return; }
+        memcpy(challenge, &magic, sizeof(magic));
+        memcpy(challenge + sizeof(magic), _serverNonce, LINK_NONCE_BYTES);
+        _pendingFd = c;
+        _hsLen = 0;
+        _hsDeadline = MDPLinkNow() + LINK_HANDSHAKE_TIMEOUT_NS;
+        if (send(c, challenge, sizeof(challenge), 0) != (ssize_t)sizeof(challenge)) [self rejectPending:"challenge not sent"];
+        return;
+    }
+    if (MDPLinkNow() > _hsDeadline) { [self rejectPending:"handshake timed out"]; return; }
+    while (_hsLen < LINK_RESPONSE_BYTES) {
+        // Read exactly the response: PCM sent after the proof stays in the socket for pump.
+        const ssize_t n = recv(_pendingFd, _hs + _hsLen, LINK_RESPONSE_BYTES - _hsLen, 0);
+        if (n > 0) { _hsLen += (size_t)n; continue; }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+        [self rejectPending:"closed during handshake"];
+        return;
+    }
+    NSData *key = MDPLinkKey();
+    if (!key) { [self rejectPending:"no link key"]; return; }
+    uint8_t expected[LINK_MAC_BYTES];
+    MDPLinkMAC(key, 'C', _serverNonce, _hs, expected);
+    if (!MDPLinkEqual(expected, _hs + LINK_NONCE_BYTES, LINK_MAC_BYTES)) { [self rejectPending:"bad proof"]; return; }
+    uint8_t proof[LINK_MAC_BYTES];
+    MDPLinkMAC(key, 'S', _hs, _serverNonce, proof);
+    if (send(_pendingFd, proof, sizeof(proof), 0) != (ssize_t)sizeof(proof)) { [self rejectPending:"proof not sent"]; return; }
+    _discardBefore = _w;
+    _peerEpoch++;
+    _rxLen = 0;
+    _lastPacketNanos = 0;
+    _peerConnections++;
+    _peerFd = _pendingFd;
+    _pendingFd = -1;
+    _hsLen = 0;
+    os_log_error(MDPLinkLog(), "peer authenticated");
+}
+
 - (void)pump {
     if (_listenFd < 0) return;
     if (_peerFd < 0) {
-        int c = accept(_listenFd, NULL, NULL);
-        if (c >= 0) {
-            const int socketLimit = 32768;
-            setsockopt(c, SOL_SOCKET, SO_RCVBUF, &socketLimit, sizeof(socketLimit));
-            int fl = fcntl(c, F_GETFL, 0);
-            if (fl < 0 || fcntl(c, F_SETFL, fl | O_NONBLOCK) < 0) { close(c); return; }
-            _discardBefore = _w;
-            _peerEpoch++;
-            _peerFd = c;
-            _rxLen = 0;
-            _lastPacketNanos = 0;
-            _peerConnections++;
-            os_log_error(MDPLinkLog(), "peer connected");
-        }
+        [self admitPeer];
         return;
     }
     for (int pass = 0; pass < 8; pass++) {

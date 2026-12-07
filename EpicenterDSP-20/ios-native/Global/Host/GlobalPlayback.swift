@@ -542,6 +542,7 @@ final class GlobalPlayback: ObservableObject {
         values["listener"] = link.listening
         values["localhostPort"] = MDP_LINK_PORT
         values["peer"] = link.hasPeer
+        values["linkAuthFailures"] = link.authFailures
         values["lastPacketUnixMs"] = link.lastPacketMilliseconds
         values["renderedSourceFrames"] = processor?.renderedFrames ?? 0
         values["wireSampleRate"] = 48000

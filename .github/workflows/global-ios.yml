@@ -9,14 +9,22 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: global-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    # Never run pull requests from forks on the Xcode runner.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: command -v xcodegen || brew install xcodegen
       - name: Inventory public iOS SDK routing declarations
         run: python3 EpicenterDSP-20/scripts/routing-sdk.py "$(xcrun --sdk iphoneos --show-sdk-path)" | tee "$RUNNER_TEMP/routing-sdk.txt"

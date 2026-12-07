@@ -1,4 +1,4 @@
-name: CI
+name: Checks
 
 on:
   push:
@@ -8,40 +8,80 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  web:
-    name: Typecheck, tests and build
+  secrets:
+    name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@v6
         with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+  static:
+    name: Scripts, plists and project specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Shell syntax
+        run: |
+          for f in $(git ls-files '*.sh' '*.command'); do bash -n "$f"; done
+      - name: Python syntax
+        run: python3 -m py_compile $(git ls-files '*.py')
+      - name: Property lists, entitlements and privacy manifests
+        run: |
+          python3 - <<'PY'
+          import plistlib, subprocess
+          files = subprocess.check_output(['git', 'ls-files', '*.plist', '*.entitlements', '*.xcprivacy'], text=True).split()
+          for f in files:
+              plistlib.load(open(f, 'rb'))
+          print(f'{len(files)} plists OK')
+          PY
+      - name: XcodeGen specs reference existing paths
+        run: |
+          pip install --quiet pyyaml
+          python3 - <<'PY'
+          import glob, os, yaml
+          os.chdir('EpicenterDSP-20/ios-native')
+          for spec in sorted(glob.glob('*.yml')):
+              data = yaml.safe_load(open(spec))
+              for name, target in (data.get('targets') or {}).items():
+                  for source in target.get('sources', []):
+                      path = source['path'] if isinstance(source, dict) else source
+                      assert os.path.exists(path), f'{spec}: {name} -> missing {path}'
+              print('OK', spec)
+          PY
 
-      - name: Typecheck
-        run: pnpm check
-
-      - name: Test
-        run: pnpm test
-
-      - name: Build
-        run: pnpm build
-
-      - name: Generate Capacitor iOS files
-        run: pnpm exec cap copy ios
-
-      - name: Verify iOS plugin wiring
-        run: node scripts/verify-ios-native-plugin.mjs
+  portable:
+    name: DSP, lyrics and Global link regressions
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Portable C++ checks (lyrics, PCM, bridge equivalence, link recovery, DSP)
+        run: python3 EpicenterDSP-20/scripts/verify_fusion.py
+      - name: Swift regression suites
+        working-directory: EpicenterDSP-20
+        run: |
+          native=plugins/epicenter-native-ios/ios/NativeAudio
+          xcrun swiftc -swift-version 5 "$native"/{NativeQueueManager,NativeAutoAdjustment,EpicenterAutoEQAnalyzer}.swift ios-native/Tests/NativeRegressionChecks.swift -o "$RUNNER_TEMP/native"
+          "$RUNNER_TEMP/native"
+          xcrun swiftc -swift-version 5 "$native"/{NativeQueueManager,DSPConfiguration}.swift ios-native/Sources/Services/FusionModels.swift ios-native/Tests/FusionModelChecks.swift -o "$RUNNER_TEMP/models"
+          "$RUNNER_TEMP/models"
+      - name: Epicenter Lab builds
+        run: |
+          cd tools/epicenter-lab
+          clang++ -std=c++17 -O2 main.cpp EpicenterDSPCore.cpp -o "$RUNNER_TEMP/epicenter_lab"

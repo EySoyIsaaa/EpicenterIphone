@@ -14,8 +14,8 @@ Pensado para el Mac Intel con Overtime (SDK iOS 27.2, Swift 6.4.2) y el iPhone 1
    git fetch origin
    git checkout claude/build-26-global-first
    ```
-2. En Finder, abre la carpeta del repo y haz doble clic en **`INSTALAR_BUILD26.command`**. Si macOS lo bloquea: clic derecho › Abrir › Abrir.
-3. El instalador:
+2. *(Histórico)* El instalador de doble clic `INSTALAR_BUILD26.command` se retiró en la limpieza de seguridad del 7 de diciembre de 2026: actualizaba la rama desde GitHub y la instalaba sin revisión. Sigue disponible en la etiqueta `legacy-capacitor`. Usa `bash ABRIR_APP_NATIVA.command --global` o los comandos de la sección siguiente.
+3. Lo que hacía el instalador:
    - comprueba Xcode/Overtime, Swift y python3;
    - instala XcodeGen si falta. Usa Homebrew, y si Homebrew tampoco está te pregunta antes de instalarlo;
    - actualiza la rama desde GitHub. Solo avanza (`--ff-only`) y no toca cambios locales;
